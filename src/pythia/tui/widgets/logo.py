@@ -4,14 +4,15 @@ from rich.text import Text
 from textual.widgets import Static
 from pythia.tui import colors
 
-_SUBTITLE = "THE RESEARCH DESK  /  Search. Connect. Understand."
+_SUBTITLE = "Search. Connect. Understand."
+_NAV = "search \u00b7 research \u00b7 history \u00b7 system"
 
 
 def build_logo_text() -> Text:
     logo = Text()
-    logo.append("◈  P Y T H I A\n", style=f"bold {colors.PRIMARY}")
+    logo.append("◈ Pythia\n", style=colors.PRIMARY)
     logo.append(f"{_SUBTITLE}\n", style=colors.MUTED)
-    logo.append("\n01  SEARCH    02  RESEARCH    03  HISTORY    04  SYSTEM", style=colors.SUBTEXT)
+    logo.append(f"\n{_NAV}", style=colors.SUBTEXT)
     logo.append("\nType a question below · /help for commands", style=colors.MUTED)
     return logo
 
@@ -21,7 +22,7 @@ class LogoBanner(Static):
     LogoBanner {
         padding: 1 0;
         margin: 0 0 1 0;
-        content-align: center middle;
+        content-align: left middle;
     }
     """
 

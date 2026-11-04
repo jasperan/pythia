@@ -329,7 +329,7 @@ Switch screens with number keys `1`-`4` or the command palette (`Ctrl+P`).
 | `Ctrl+P` | Command palette (all actions searchable) |
 | `1`-`4` | Switch screens |
 | `Ctrl+D` | Toggle deep search mode |
-| `Ctrl+T` | Cycle theme (dark, light, catppuccin-mocha, nord) |
+| `Ctrl+T` | Cycle theme (dark, light) |
 | `Ctrl+L` | Clear current results |
 | `Ctrl+E` | Export search history as markdown |
 | `Ctrl+C` x2 | Quit (double-tap) |
@@ -355,16 +355,14 @@ Type these in the search bar on any screen:
 
 ### Themes
 
-4 built-in themes, cycle with `Ctrl+T`:
-- **dark** (default): cyan accent on dark background
-- **light**: blue accent on light background
-- **catppuccin-mocha**: mauve/pink accent, Catppuccin palette
-- **nord**: frost blue accent, Nord palette
+2 built-in themes, cycle with `Ctrl+T`:
+- **dark** (default): amber accent on warm graphite, for the research desk at night
+- **light**: amber ink on warm paper
 
 Set a default theme in `pythia.yaml`:
 ```yaml
 tui:
-  theme: "catppuccin-mocha"
+  theme: "light"
 ```
 
 ### Slash Commands

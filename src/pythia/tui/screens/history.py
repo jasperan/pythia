@@ -21,9 +21,9 @@ logger = logging.getLogger(__name__)
 class HistoryScreen(Screen):
     DEFAULT_CSS = """
     HistoryScreen { layout: vertical; }
-    #history-filter-bar { height: 1; padding: 0 2; background: $panel; }
-    #history-filter-input { height: 3; padding: 0 1; border-top: solid $primary; background: $surface; }
-    #history-footer { height: 2; dock: bottom; background: $panel; padding: 0 2; }
+    #history-filter-bar { height: 1; padding: 0 2; }
+    #history-filter-input { height: 3; padding: 0 1; border-top: solid $boost; background: $surface; }
+    #history-footer { height: 2; dock: bottom; padding: 0 2; }
     """
 
     BINDINGS = [

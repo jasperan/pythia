@@ -5,6 +5,8 @@ from __future__ import annotations
 from textual.widget import Widget
 from textual.reactive import reactive
 
+from pythia.tui import colors
+
 
 class GroundingBadge(Widget):
     """Shows how well the answer is grounded in its cited sources."""
@@ -28,9 +30,9 @@ class GroundingBadge(Widget):
             return
         pct = int(score * 100)
         if label == "well-grounded":
-            icon = "[green]\u2713[/green]"
+            icon = f"[{colors.SUCCESS}]\u2713[/{colors.SUCCESS}]"
         elif label == "partially-grounded":
-            icon = "[yellow]\u25cf[/yellow]"
+            icon = f"[{colors.WARNING}]\u25cf[/{colors.WARNING}]"
         else:
-            icon = "[red]\u25cb[/red]"
+            icon = f"[{colors.ERROR}]\u25cb[/{colors.ERROR}]"
         self.label = f"{icon} Grounding: {pct}% ({grounded}/{total} claims verified) \u2014 {label}"

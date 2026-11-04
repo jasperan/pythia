@@ -16,7 +16,7 @@ class SkillsPanel(Static):
         width: 1fr;
         height: auto;
         background: $surface;
-        border: solid $primary;
+        border: solid $boost;
         padding: 1 2;
         margin: 1 0;
     }
@@ -29,7 +29,7 @@ class SkillsPanel(Static):
         self._skills: list[dict] = []
 
     def compose(self):
-        yield Static("[bold cyan]Research Skills[/bold cyan]")
+        yield Static("[bold]Research skills[/bold]")
 
     async def on_mount(self) -> None:
         await self.load_skills()
@@ -68,7 +68,7 @@ class SkillsPanel(Static):
 
     def _render(self) -> None:
         table = Table(show_header=True, box=None, padding=(0, 1))
-        table.add_column("Skill", style="bold cyan")
+        table.add_column("Skill", style="bold")
         table.add_column("Description", style="dim")
         table.add_column("Triggers", style="yellow")
 
@@ -89,7 +89,7 @@ class SkillsPanel(Static):
 
     def _title_line(self) -> str:
         active = f" [green](active: {self.active_skill})[/green]" if self.active_skill else ""
-        return f"[bold cyan]Research Skills[/bold cyan]{active}"
+        return f"[bold]Research skills[/bold]{active}"
 
     def watch_active_skill(self) -> None:
         if self._skills:

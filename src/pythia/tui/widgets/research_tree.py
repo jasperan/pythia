@@ -33,7 +33,7 @@ class ResearchTree(Static):
     ResearchTree {
         width: 100%;
         height: auto;
-        padding: 1 1;
+        padding: 1 0;
     }
     """
 
@@ -105,31 +105,48 @@ class ResearchTree(Static):
     def mark_complete(self) -> None:
         self._rebuild()
 
+    def _pane_width(self) -> int:
+        """Usable columns inside the tree pane, with a fallback before mount."""
+        try:
+            width = self.content_size.width
+        except Exception:  # pragma: no cover - only before the widget is mounted
+            width = 0
+        return (width or 32) - 7
+
+    @staticmethod
+    def _fit(value: str, width: int) -> str:
+        if width <= 3 or len(value) <= width:
+            return value
+        return value[: width - 3] + "..."
+
     def _rebuild(self) -> None:
         text = Text()
+        width = self._pane_width()
 
         if self._evolution_changes:
-            text.append("  \U0001f4c8 Knowledge evolution\n", style="bold")
+            text.append("  \u21bb Evolution\n", style=f"{colors.SUBTEXT}")
             for change in self._evolution_changes[:5]:
                 ctype = change.get("type", "confirmation")
                 marker = _EVOLUTION_MARKERS.get(ctype, ("\u2022", colors.DIM))
                 text.append(f"    {marker[0]} ", style=marker[1])
                 past = change.get("past_finding", "")
-                if len(past) > 32:
-                    past = past[:29] + "..."
-                text.append(f"{past}\n", style=marker[1])
+                text.append(f"{self._fit(past, width - 6)}\n", style=marker[1])
             text.append("\n")
 
         if self._recall_count > 0:
-            text.append("  \U0001f9e0 ", style="bold")
+            text.append("  \u25c8 ", style=f"{colors.SECONDARY}")
             text.append(
                 f"Recalled {self._recall_count} prior finding(s)\n", style=f"{colors.SECONDARY}"
             )
             for item in self._recall_items:
-                text.append("    └ ", style=f"{colors.DIM}")
-                text.append(f"{item.get('from_query', '?')}", style=f"{colors.MUTED}")
                 sim = item.get("similarity", 0)
-                text.append(f" ({sim:.0%})\n", style=f"{colors.DIM}")
+                suffix = f" ({sim:.0%})\n"
+                text.append("    └ ", style=f"{colors.DIM}")
+                text.append(
+                    f"{self._fit(item.get('from_query', '?'), width - 6 - len(suffix) + 1)}",
+                    style=f"{colors.MUTED}",
+                )
+                text.append(suffix, style=f"{colors.DIM}")
             text.append("\n")
 
         max_rounds = len(self._rounds)
@@ -153,21 +170,23 @@ class ResearchTree(Static):
                 text.append(f"  {branch} ", style=f"{colors.DIM}")
                 text.append(f"{icon} ", style=color)
 
-                q = sq["query"]
-                if len(q) > 40:
-                    q = q[:37] + "..."
-                text.append(f"{q}", style=color)
-
                 if sq["state"] == NodeState.COMPLETE and sq["num_sources"] > 0:
-                    text.append(f" ({sq['num_sources']} sources)", style=f"{colors.DIM}")
+                    suffix = f" ({sq['num_sources']})"
+                    suffix_style = f"{colors.DIM}"
                 elif sq["state"] == NodeState.SEARCHING:
-                    text.append(" searching...", style=f"{colors.INFO}")
+                    suffix = " searching..."
+                    suffix_style = f"{colors.INFO}"
+                else:
+                    suffix = ""
+                    suffix_style = color
+                text.append(f"{self._fit(sq['query'], width - 6 - len(suffix))}", style=color)
+                text.append(suffix, style=suffix_style)
 
                 text.append("\n")
 
             reasoning = rnd.get("reasoning", "")
             if reasoning and rnd["round_num"] > 1:
-                r = reasoning[:50] + "..." if len(reasoning) > 50 else reasoning
+                r = self._fit(reasoning, width - 6)
                 text.append(f"    \u2139 {r}\n", style=f"{colors.DIM}")
 
             text.append("\n")

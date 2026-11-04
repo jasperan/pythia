@@ -31,7 +31,7 @@ class Suggestions(Widget):
         border: none;
     }
     Suggestions .suggestion-btn:hover {
-        background: $accent;
+        background: $boost;
         color: $text;
     }
     """

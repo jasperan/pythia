@@ -256,10 +256,6 @@ async def test_theme_cycling_via_action(app):
         app.action_cycle_theme()
         assert app._current_theme == "light"
         app.action_cycle_theme()
-        assert app._current_theme == "catppuccin-mocha"
-        app.action_cycle_theme()
-        assert app._current_theme == "nord"
-        app.action_cycle_theme()
         assert app._current_theme == "dark"
 
 

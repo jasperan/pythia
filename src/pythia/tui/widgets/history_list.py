@@ -90,11 +90,11 @@ class HistoryList(Static):
             is_selected = i == self._selected_index
 
             if entry.is_research:
-                text.append("  \u25c8 ", style=f"bold {colors.SECONDARY}")
+                text.append("  \u25c7 ", style=f"{colors.SECONDARY}")
             elif entry.cache_hit:
-                text.append("  \u25cf ", style=f"bold {colors.SUCCESS}")
+                text.append("  \u25cf ", style=f"{colors.SUCCESS}")
             else:
-                text.append("  \u25cb ", style=f"bold {colors.INFO}")
+                text.append("  \u25cb ", style=f"{colors.MUTED}")
 
             if entry.timestamp:
                 text.append(f"{entry.timestamp}  ", style=f"{colors.DIM}")
@@ -109,11 +109,11 @@ class HistoryList(Static):
                 text.append(f"  {q}\n", style=style)
 
             if entry.is_research:
-                text.append("              \U0001f52c research", style=f"{colors.SECONDARY}")
+                text.append("              \u25c7 research", style=f"{colors.MUTED}")
             elif entry.cache_hit:
-                text.append("              \u26a1 cache hit", style=f"{colors.SUCCESS}")
+                text.append("              \u25a3 cache hit", style=f"{colors.MUTED}")
             else:
-                text.append("              \U0001f50d web search", style=f"{colors.INFO}")
+                text.append("              \u25cf web search", style=f"{colors.MUTED}")
 
             time_str = (
                 f"{entry.response_time_ms}ms"
