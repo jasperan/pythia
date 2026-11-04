@@ -17,7 +17,7 @@ class ServiceStatusIndicator(Static):
         height: auto;
         max-height: 2;
         dock: bottom;
-        background: $panel;
+        background: $background;
         color: $text-muted;
         padding: 0 2;
     }

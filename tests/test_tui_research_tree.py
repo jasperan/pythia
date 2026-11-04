@@ -77,7 +77,7 @@ def test_set_evolution_rebuilds_content():
             tree.set_evolution(
                 [{"type": "update", "past_finding": "old claim", "new_finding": "new detail"}]
             )
-            assert "Knowledge evolution" in str(tree.render())
+            assert "Evolution" in str(tree.render())
             tree.set_evolution(
                 [
                     {
@@ -87,7 +87,7 @@ def test_set_evolution_rebuilds_content():
                     }
                 ]
             )
-            assert "Knowledge evolution" in str(tree.render())
+            assert "Evolution" in str(tree.render())
 
     import asyncio
 

@@ -12,7 +12,7 @@ class PythiaStatusBar(Static):
     PythiaStatusBar {
         height: 1;
         dock: bottom;
-        background: $panel;
+        background: $background;
         color: $text-muted;
         padding: 0 1;
     }
@@ -46,7 +46,7 @@ class PythiaStatusBar(Static):
         bar = Text()
         bar.append(" ")
         bar.append("Model: ", style=f"{colors.DIM}")
-        bar.append(self._model, style=f"bold {colors.INFO}")
+        bar.append(self._model, style=f"{colors.TEXT}")
         bar.append(" \u2502 ", style=f"{colors.DIM}")
         oracle_dot = "\u25cf" if self._oracle_ok else "\u25cb"
         oracle_style = f"{colors.SUCCESS}" if self._oracle_ok else f"{colors.ERROR}"
