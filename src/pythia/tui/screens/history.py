@@ -12,6 +12,7 @@ from textual.screen import Screen
 from textual.widgets import Input, Static
 
 from pythia.config import PythiaConfig
+from pythia.tui.sanitize import sanitize_payload
 from pythia.tui.widgets.history_list import HistoryList, HistoryEntry
 from pythia.tui import colors
 
@@ -61,7 +62,7 @@ class HistoryScreen(Screen):
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(f"{self._api_base}/history", params={"limit": 100})
-                history = resp.json()
+                history = sanitize_payload(resp.json())
 
             entries = []
             for h in history:

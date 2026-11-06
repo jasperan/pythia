@@ -11,6 +11,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
 
 from pythia.config import PythiaConfig
+from pythia.tui.sanitize import sanitize_payload
 from pythia.tui.widgets.activity_indicator import ActivityIndicator
 from pythia.tui.widgets.research_progress import ResearchProgressBar
 from pythia.tui.widgets.research_tree import ResearchTree
@@ -109,7 +110,7 @@ class ResearchScreen(Screen):
                     if line.startswith("data:"):
                         data_str = line[5:].strip()
                         try:
-                            data = json.loads(data_str)
+                            data = sanitize_payload(json.loads(data_str))
                         except json.JSONDecodeError:
                             continue
 
