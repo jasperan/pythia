@@ -51,3 +51,6 @@ oci-genai/__pycache__/
 .omo/
 .ckg/
 .smart_goal_state.json
+
+# Go terminal UI build output
+gotui/pythia-tui
