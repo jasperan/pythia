@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Lint and the static architecture checks need neither torch, Oracle nor the network, so only
+      # what they import is installed. The full suite loads the all-MiniLM-L6-v2 model and the TUI
+      # integration tests probe localhost services, so it is run locally with .venv/bin/pytest.
+      - run: pip install ruff==0.15.13 vulture==2.16 pytest pytest-asyncio pydantic pyyaml
+      - run: ruff check src tests
+      - run: ruff format --check src tests
+      - run: vulture src
+      - run: PYTHONPATH=src pytest tests/test_architecture.py -q

@@ -13,14 +13,16 @@ class ResearchMarkdown(Markdown):
     """Keep Rich's markdown defaults inside the research desk palette."""
 
     def __rich_console__(self, console, options):
-        theme = Theme({
-            "markdown.h1": f"bold {colors.PRIMARY}",
-            "markdown.h2": f"bold {colors.PRIMARY}",
-            "markdown.h3": f"bold {colors.SECONDARY}",
-            "markdown.link": colors.INFO,
-            "markdown.link_url": f"underline {colors.INFO}",
-            "markdown.code": colors.SECONDARY,
-        })
+        theme = Theme(
+            {
+                "markdown.h1": f"bold {colors.PRIMARY}",
+                "markdown.h2": f"bold {colors.PRIMARY}",
+                "markdown.h3": f"bold {colors.SECONDARY}",
+                "markdown.link": colors.INFO,
+                "markdown.link_url": f"underline {colors.INFO}",
+                "markdown.code": colors.SECONDARY,
+            }
+        )
         with console.use_theme(theme):
             yield from super().__rich_console__(console, options)
 
