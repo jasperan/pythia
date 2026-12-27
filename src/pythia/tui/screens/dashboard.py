@@ -41,7 +41,7 @@ class DashboardScreen(Screen):
             with Horizontal(id="dashboard-top"):
                 yield StatsPanel()
                 yield SparklinePanel()
-            yield SettingsPanel(self.config)
+            yield SettingsPanel(self.config, self._api_base)
             yield SkillsPanel()
             yield ActionBar()
 
@@ -114,7 +114,7 @@ class DashboardScreen(Screen):
 
     def on_settings_panel_setting_changed(self, event: SettingsPanel.SettingChanged) -> None:
         if event.key == "model":
-            self.config.ollama.model = event.value
+            self.config.use_model(event.value)
             self.notify(f"Model: {event.value}", timeout=2)
         elif event.key == "deep":
             from pythia.tui.app import PythiaApp

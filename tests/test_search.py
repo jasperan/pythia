@@ -4,7 +4,7 @@ import pytest
 from unittest.mock import AsyncMock
 from pythia.server.search import SearchOrchestrator, EventType
 from pythia.server.searxng import SearchResult
-from pythia.server.oracle_cache import CacheEntry
+from pythia.server.oracle_cache import CacheEntry, CacheLookup
 
 
 @pytest.mark.asyncio
@@ -21,7 +21,7 @@ async def test_search_cache_hit():
         similarity=0.92,
     )
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(cached, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(cached, "[0.1,0.2]"))
     mock_cache.record_search = AsyncMock()
 
     mock_searxng = AsyncMock()
@@ -52,7 +52,7 @@ async def test_search_cache_miss():
     mock_ollama.generate_stream = fake_stream
 
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
 

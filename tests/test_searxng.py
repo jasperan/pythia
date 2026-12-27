@@ -36,7 +36,7 @@ async def test_parse_results(mock_searxng_response):
 
 
 @pytest.mark.asyncio
-async def test_parse_results_respects_max():
+async def test_results_are_capped_at_max():
     client = SearxngClient(base_url="http://localhost:8888", max_results=1)
     data = {
         "results": [
@@ -44,8 +44,8 @@ async def test_parse_results_respects_max():
             {"title": "B", "url": "https://b.com", "content": "bbb"},
         ]
     }
-    results = client._parse_results(data)
-    assert len(results) == 1
+    results = await client._drop_unrelated("a", client._parse_results(data))
+    assert [r.title for r in results] == ["A"]
 
 
 @pytest.mark.asyncio

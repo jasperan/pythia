@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from pythia import embeddings
 from pythia.config import OracleConfig, PythiaConfig, SearxngConfig
+from pythia.paths import schema_file
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "pythia"
@@ -66,21 +67,14 @@ def _balanced_body(text: str, start: int) -> str:
 
 
 def _schema_objects() -> dict[str, set[str]]:
-    """Tables and views (lowercase) with their columns, from setup_schema.sql and migrations."""
-    sql = "\n".join(
-        path.read_text()
-        for path in [ROOT / "setup_schema.sql", *sorted((ROOT / "migrations").glob("*.sql"))]
-    )
-    sql = re.sub(r"--[^\n]*", "", sql)
+    """Tables and views (lowercase) with their columns, from the bundled schema."""
+    sql = re.sub(r"--[^\n]*", "", schema_file().read_text())
     objects: dict[str, set[str]] = {}
-    for match in re.finditer(r"CREATE\s+TABLE\s+(\w+)\s*\(", sql, re.IGNORECASE):
+    for match in re.finditer(
+        r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(", sql, re.IGNORECASE
+    ):
         body = _balanced_body(sql, match.end() - 1)
         objects[match.group(1).lower()] = {
-            item.split()[0].lower() for item in _split_top_level(body)
-        }
-    for match in re.finditer(r"ALTER\s+TABLE\s+(\w+)\s+ADD\s*\(", sql, re.IGNORECASE):
-        body = _balanced_body(sql, match.end() - 1)
-        objects[match.group(1).lower()] |= {
             item.split()[0].lower() for item in _split_top_level(body)
         }
     for match in re.finditer(
@@ -144,8 +138,7 @@ def test_to_vector_dimension_matches_embedding_model():
 
 
 def test_oracle_cache_sql_matches_the_schema():
-    """Every table, view and INSERT column used by OracleCache exists in setup_schema.sql or a
-    migration, so a code/schema mismatch surfaces here and not against a live database."""
+    """Every table, view and INSERT column used by OracleCache exists in schema.sql, so a code/schema mismatch surfaces here and not against a live database."""
     schema = _schema_objects()
     sql = _sql_text()
 

@@ -1,9 +1,10 @@
-"""Search orchestrator — ties SearXNG, Ollama, and Oracle cache together."""
+"""Search orchestrator — ties SearXNG, the LLM and Oracle's memory together."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 import time
 from collections.abc import AsyncIterator
@@ -11,13 +12,16 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 
-from pythia.server.grounding import verify_grounding
+from pythia.server.grounding import cited_indices, verify_grounding
 from pythia.server.llm_client import LLMClient
 from pythia.server.ollama import build_search_prompt
-from pythia.server.oracle_cache import CacheEntry, OracleCache
+from pythia.server.oracle_cache import CacheEntry, CacheLookup, OracleCache
 from pythia.server.searxng import SearxngClient
-from pythia.scraper import scrape_urls
+from pythia.scraper import scrape_urls, select_passages
 
+logger = logging.getLogger(__name__)
+
+_CHARS_PER_PAGE = 6000
 
 # Signals that a query is time-sensitive: the user wants current information, so
 # a stale cached answer is worse than paying the cost of a fresh web search.
@@ -29,6 +33,16 @@ _TIME_SENSITIVE_RE = re.compile(
     r"as of|release notes|this week|this month|this year"
     r")\b|\b(?:19|20)\d{2}\b",
     re.IGNORECASE,
+)
+
+_REWRITE_SYSTEM = (
+    "Rewrite the user's question into a concise, search-engine-optimized query. "
+    "Return ONLY the rewritten query, nothing else. No quotes, no explanation."
+)
+_STANDALONE_SYSTEM = (
+    "You turn a follow-up into a question that makes sense without the conversation. "
+    "Resolve pronouns and references using the conversation. If the follow-up already stands on "
+    "its own, return it unchanged. Return ONLY the question, nothing else. No quotes."
 )
 
 
@@ -45,6 +59,7 @@ def is_time_sensitive(query: str) -> bool:
 
 class EventType(StrEnum):
     STATUS = "status"
+    CACHE = "cache"
     SOURCE = "source"
     TOKEN = "token"
     DONE = "done"
@@ -56,11 +71,6 @@ class EventType(StrEnum):
 class SearchEvent:
     event_type: EventType
     data: dict
-
-
-def _count_citations(text: str) -> int:
-    """Count unique [N] citation references in an answer."""
-    return len(set(re.findall(r"\[(\d+)\]", text)))
 
 
 class SearchOrchestrator:
@@ -87,24 +97,62 @@ class SearchOrchestrator:
             return False
         created = cached.created_at
         if created.tzinfo is None:
-            created = created.replace(
-                tzinfo=timezone.utc
-            )  # Oracle SYSTIMESTAMP is server-local; treat as UTC
+            created = created.replace(tzinfo=timezone.utc)
         age = (datetime.now(timezone.utc) - created).total_seconds() / 3600
         return age > self.cache_max_age_hours
 
+    async def _reword(self, system: str, prompt: str, query: str, model: str | None) -> str:
+        try:
+            result = await self.ollama.generate(system, prompt, model=model)
+        except Exception as exc:
+            logger.warning("Rewording %r failed, searching for it as typed: %s", query, exc)
+            return query
+        reworded = result.strip().strip("\"'")
+        return reworded if len(reworded) > 2 else query
+
     async def rewrite_query(self, query: str, model: str | None = None) -> str:
         """Use LLM to rewrite a conversational query into a search-optimized one."""
-        system = (
-            "Rewrite the user's question into a concise, search-engine-optimized query. "
-            "Return ONLY the rewritten query, nothing else. No quotes, no explanation."
-        )
+        return await self._reword(_REWRITE_SYSTEM, query, query, model)
+
+    async def standalone_question(
+        self, query: str, history: list[dict], model: str | None = None
+    ) -> str:
+        """Resolve a follow-up such as "and in winter?" against the conversation so far."""
+        turns = "\n".join(f"{m['role'].upper()}: {m['content'][:500]}" for m in history[-6:])
+        prompt = f"Conversation:\n{turns}\n\nFollow-up: {query}"
+        return await self._reword(_STANDALONE_SYSTEM, prompt, query, model)
+
+    async def _lookup(self, query: str) -> CacheLookup:
         try:
-            result = await self.ollama.generate(system, query, model=model)
-            rewritten = result.strip().strip('"').strip("'")
-            return rewritten if len(rewritten) > 2 else query
-        except Exception:
-            return query
+            return await self.cache.lookup(query)
+        except Exception as exc:
+            logger.warning("Memory lookup failed, answering from the web: %s", exc)
+            return CacheLookup(None, "")
+
+    async def _remember(self, **entry) -> str:
+        """Store an answer. Losing it is not worth failing a question that was answered."""
+        try:
+            return await self.cache.store(**entry)
+        except Exception as exc:
+            logger.warning("Could not store the answer: %s", exc)
+            return ""
+
+    async def _record(self, query: str, *, cache_hit: bool, elapsed_ms: int, model: str) -> None:
+        try:
+            await self.cache.record_search(
+                query, cache_hit=cache_hit, response_time_ms=elapsed_ms, model_used=model
+            )
+        except Exception as exc:
+            logger.warning("Could not record the search in history: %s", exc)
+
+    async def _suggest(self, query: str, answer: str, entry_id: str, model: str) -> list[str]:
+        suggestions = await self.ollama.generate_suggestions(query, answer, model=model)
+        if suggestions and entry_id:
+            try:
+                await self.cache.attach_suggestions(entry_id, suggestions)
+            except Exception as exc:
+                logger.warning("Could not store follow-up questions: %s", exc)
+        return suggestions
 
     async def search(
         self,
@@ -113,192 +161,209 @@ class SearchOrchestrator:
         deep: bool = False,
         rewrite: bool = False,
         conversation_history: list[dict] | None = None,
+        fresh: bool = False,
     ) -> AsyncIterator[SearchEvent]:
+        """Answer ``query``, from memory when the same question was answered before.
+
+        ``fresh`` skips memory and replaces what was stored for the question.
+        """
         start = time.monotonic()
         model = model_override or self.ollama.model
         original_query = query
 
-        # Innovation 1: Query rewriting for conversational inputs
+        def elapsed_ms() -> int:
+            return int((time.monotonic() - start) * 1000)
+
+        def failed(message: str, error: str) -> tuple[SearchEvent, SearchEvent]:
+            return (
+                SearchEvent(EventType.STATUS, {"message": message}),
+                SearchEvent(
+                    EventType.DONE,
+                    {"cache_hit": False, "error": error, "response_time_ms": elapsed_ms()},
+                ),
+            )
+
+        # Everything downstream sees one self-contained question. That keeps a follow-up like "why?"
+        # from being searched for literally, or stored where another conversation would find it.
+        if conversation_history:
+            yield SearchEvent(EventType.STATUS, {"message": "Reading the conversation..."})
+            query = await self.standalone_question(query, conversation_history, model=model)
         if rewrite:
             yield SearchEvent(EventType.STATUS, {"message": "Optimizing query..."})
             query = await self.rewrite_query(query, model=model)
-            if query != original_query:
-                yield SearchEvent(EventType.STATUS, {"message": f"Rewritten: {query}"})
+        if query != original_query:
+            yield SearchEvent(
+                EventType.STATUS, {"message": f"Rewritten: {query}", "rewritten": query}
+            )
 
-        # Innovation 2: Parallel cache + web search prefetch
+        # The web search starts alongside the memory lookup and is dropped on a hit.
         yield SearchEvent(EventType.STATUS, {"message": "Searching..."})
-        cache_task = asyncio.create_task(self.cache.lookup(query))
         search_task = asyncio.create_task(self.searxng.search(query))
-
-        cached, query_embedding = await cache_task
-
-        if cached and not self._is_stale_cache_entry(cached, query):
-            search_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await search_task
-
-            elapsed_ms = int((time.monotonic() - start) * 1000)
-            yield SearchEvent(
-                EventType.STATUS, {"message": f"Cache hit ({cached.similarity:.2f} similarity)"}
-            )
-
-            for source in cached.sources:
-                yield SearchEvent(EventType.SOURCE, source)
-
-            chunk_size = 20
-            for i in range(0, len(cached.answer), chunk_size):
-                yield SearchEvent(EventType.TOKEN, {"content": cached.answer[i : i + chunk_size]})
-
-            # Innovation 4: Grounding verification on cached answers too
-            grounding = verify_grounding(cached.answer, cached.sources)
-            yield SearchEvent(
-                EventType.GROUNDING,
-                {
-                    "score": grounding.score,
-                    "label": grounding.label,
-                    "total_claims": grounding.total_claims,
-                    "grounded_claims": grounding.grounded_claims,
-                },
-            )
-
-            await self.cache.record_search(
-                query, cache_hit=True, response_time_ms=elapsed_ms, model_used=cached.model_used
-            )
-
-            # Innovation 5: Follow-up suggestions (before DONE so clients don't close early)
-            suggestions = await self.ollama.generate_suggestions(query, cached.answer, model=model)
-            if suggestions:
-                yield SearchEvent(EventType.SUGGESTIONS, {"suggestions": suggestions})
-
-            yield SearchEvent(
-                EventType.DONE,
-                {
-                    "cache_hit": True,
-                    "similarity": cached.similarity,
-                    "response_time_ms": elapsed_ms,
-                    "sources_count": len(cached.sources),
-                },
-            )
-            return
-
-        # Cache entry exists but is stale for a time-sensitive query.
-        if cached:
-            yield SearchEvent(
-                EventType.STATUS,
-                {
-                    "message": (
-                        f"Cache entry is older than {self.cache_max_age_hours:g}h; "
-                        "re-searching web for fresh results..."
-                    )
-                },
-            )
-
-        # Cache miss — web search is already running
-        yield SearchEvent(EventType.STATUS, {"message": "Searching web..."})
         try:
-            results = await search_task
-        except Exception as e:
-            yield SearchEvent(EventType.STATUS, {"message": f"SearXNG error: {e}"})
-            yield SearchEvent(
-                EventType.DONE,
-                {
-                    "cache_hit": False,
-                    "error": str(e),
-                    "response_time_ms": int((time.monotonic() - start) * 1000),
-                },
-            )
-            return
+            looked_up = CacheLookup(None, "") if fresh else await self._lookup(query)
+            cached = looked_up.entry
+
+            if cached and not self._is_stale_cache_entry(cached, query):
+                async for event in self._answer_from_memory(query, cached, model, elapsed_ms):
+                    yield event
+                return
+
+            if cached:
+                yield SearchEvent(
+                    EventType.STATUS,
+                    {
+                        "message": (
+                            f"Cache entry is older than {self.cache_max_age_hours:g}h; "
+                            "re-searching web for fresh results..."
+                        )
+                    },
+                )
+            elif looked_up.near_miss:
+                yield SearchEvent(
+                    EventType.CACHE, {"state": "near_miss", **looked_up.near_miss._asdict()}
+                )
+
+            yield SearchEvent(EventType.STATUS, {"message": "Searching web..."})
+            try:
+                results = await search_task
+            except Exception as e:
+                reason = str(e) or type(e).__name__
+                for event in failed(f"SearXNG error: {reason}", f"The web search failed: {reason}"):
+                    yield event
+                return
+        finally:
+            if not search_task.done():
+                search_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await search_task
+
         yield SearchEvent(EventType.STATUS, {"message": f"Found {len(results)} results"})
+        if not results:
+            # Without sources there is nothing to cite, and an answer from the model's own memory
+            # would look exactly like a sourced one.
+            silent = getattr(self.searxng, "unresponsive", None)
+            detail = f" Engines that did not respond: {', '.join(silent)}." if silent else ""
+            for event in failed("No results", f"The web search returned nothing.{detail}"):
+                yield event
+            return
 
-        for r in results:
-            yield SearchEvent(
-                EventType.SOURCE,
-                {"index": r.index, "title": r.title, "url": r.url, "snippet": r.snippet},
-            )
+        sources = [
+            {"index": r.index, "title": r.title, "url": r.url, "snippet": r.snippet}
+            for r in results
+        ]
+        for source in sources:
+            yield SearchEvent(EventType.SOURCE, source)
 
+        scraped_content: dict[str, str] = {}
         if deep:
             yield SearchEvent(EventType.STATUS, {"message": "Scraping pages for full content..."})
-            urls_snippets = [(r.url, r.snippet) for r in results[:3]]
-            scraped = await scrape_urls(urls_snippets)
-            scraped_content = {s.url: s.content for s in scraped}
+            scraped = await scrape_urls([(r.url, r.snippet) for r in results[:3]])
+            scraped_content = {
+                s.url: select_passages(s.content, query, _CHARS_PER_PAGE) for s in scraped
+            }
             success_count = sum(1 for s in scraped if s.success)
             yield SearchEvent(
                 EventType.STATUS, {"message": f"Scraped {success_count}/{len(scraped)} pages"}
             )
-            system, user = build_search_prompt(
-                query, results, conversation_history, scraped_content=scraped_content
-            )
-        else:
-            system, user = build_search_prompt(query, results, conversation_history)
+        system, user = build_search_prompt(query, results, scraped_content=scraped_content)
 
         yield SearchEvent(EventType.STATUS, {"message": "Synthesizing answer..."})
-
-        full_answer = []
+        tokens: list[str] = []
         try:
             async for token in self.ollama.generate_stream(system, user, model=model):
-                full_answer.append(token)
+                tokens.append(token)
                 yield SearchEvent(EventType.TOKEN, {"content": token})
         except Exception as e:
-            yield SearchEvent(EventType.STATUS, {"message": f"Ollama error: {e}"})
-            yield SearchEvent(
-                EventType.DONE,
-                {
-                    "cache_hit": False,
-                    "error": str(e),
-                    "response_time_ms": int((time.monotonic() - start) * 1000),
-                },
-            )
+            reason = str(e) or type(e).__name__
+            for event in failed(f"LLM error: {reason}", reason):
+                yield event
             return
 
-        answer_text = "".join(full_answer)
-        elapsed_ms = int((time.monotonic() - start) * 1000)
+        answer = "".join(tokens)
+        took_ms = elapsed_ms()
+        if not answer.strip():
+            for event in failed("The model returned nothing", f"{model} returned an empty answer."):
+                yield event
+            return
 
-        # Innovation 3: Citation density metric — quality signal with zero extra latency
-        citation_count = _count_citations(answer_text)
-        citation_density = citation_count / max(len(results), 1)
+        evidence = {r.index: scraped_content[r.url] for r in results if r.url in scraped_content}
+        grounding = verify_grounding(answer, sources, evidence)
+        yield SearchEvent(EventType.GROUNDING, grounding.to_event())
 
-        sources_dicts = [
-            {"index": r.index, "title": r.title, "url": r.url, "snippet": r.snippet}
-            for r in results
-        ]
-
-        # Innovation 4: Answer grounding — verify claims against sources
-        grounding = verify_grounding(answer_text, sources_dicts)
-        yield SearchEvent(
-            EventType.GROUNDING,
-            {
-                "score": grounding.score,
-                "label": grounding.label,
-                "total_claims": grounding.total_claims,
-                "grounded_claims": grounding.grounded_claims,
-            },
-        )
-
-        await self.cache.store(
+        entry_id = await self._remember(
             query=query,
-            answer=answer_text,
-            sources=sources_dicts,
+            answer=answer,
+            # Kept so that a replayed answer is checked against the same text as the original
+            sources=[
+                {**s, "evidence": scraped_content[s["url"]]} if s["url"] in scraped_content else s
+                for s in sources
+            ],
             model_used=model,
-            query_embedding=query_embedding,
+            query_embedding=looked_up.embedding,
         )
-        await self.cache.record_search(
-            query, cache_hit=False, response_time_ms=elapsed_ms, model_used=model
-        )
+        await self._record(query, cache_hit=False, elapsed_ms=took_ms, model=model)
 
-        # Innovation 5: Follow-up suggestions (before DONE so clients don't close early)
-        suggestions = await self.ollama.generate_suggestions(query, answer_text, model=model)
+        # Before DONE, because clients stop reading there
+        suggestions = await self._suggest(query, answer, entry_id, model)
         if suggestions:
             yield SearchEvent(EventType.SUGGESTIONS, {"suggestions": suggestions})
 
+        citations = len(cited_indices(answer))
         yield SearchEvent(
             EventType.DONE,
             {
                 "cache_hit": False,
-                "response_time_ms": elapsed_ms,
-                "sources_count": len(results),
-                "citations_used": citation_count,
-                "citation_density": round(citation_density, 2),
+                "response_time_ms": took_ms,
+                "sources_count": len(sources),
+                "citations_used": citations,
+                "citation_density": round(citations / len(sources), 2),
                 "grounding_score": grounding.score,
                 "grounding_label": grounding.label,
+                "model": model,
+            },
+        )
+
+    async def _answer_from_memory(
+        self, query: str, cached: CacheEntry, model: str, elapsed_ms
+    ) -> AsyncIterator[SearchEvent]:
+        """Replay a stored answer as the same events a fresh one produces."""
+        took_ms = elapsed_ms()
+        created = cached.created_at.isoformat(timespec="seconds") if cached.created_at else None
+        yield SearchEvent(
+            EventType.CACHE,
+            {
+                "state": "hit",
+                "query": cached.query,
+                "similarity": cached.similarity,
+                "created_at": f"{created}Z" if created else None,
+                "hit_count": cached.hit_count,
+            },
+        )
+        yield SearchEvent(
+            EventType.STATUS, {"message": f"Cache hit ({cached.similarity:.2f} similarity)"}
+        )
+        evidence = {s["index"]: s["evidence"] for s in cached.sources if "evidence" in s}
+        sources = [{k: v for k, v in s.items() if k != "evidence"} for s in cached.sources]
+        for source in sources:
+            yield SearchEvent(EventType.SOURCE, source)
+        yield SearchEvent(EventType.TOKEN, {"content": cached.answer})
+        yield SearchEvent(
+            EventType.GROUNDING, verify_grounding(cached.answer, sources, evidence).to_event()
+        )
+        await self._record(query, cache_hit=True, elapsed_ms=took_ms, model=cached.model_used)
+
+        suggestions = cached.suggestions or await self._suggest(
+            query, cached.answer, cached.id, model
+        )
+        if suggestions:
+            yield SearchEvent(EventType.SUGGESTIONS, {"suggestions": suggestions})
+        yield SearchEvent(
+            EventType.DONE,
+            {
+                "cache_hit": True,
+                "similarity": cached.similarity,
+                "response_time_ms": took_ms,
+                "sources_count": len(cached.sources),
+                "model": cached.model_used,
             },
         )

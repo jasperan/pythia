@@ -1,4 +1,4 @@
-"""Slug generation and workspace changelog utilities."""
+"""Slugs and the research log."""
 
 from __future__ import annotations
 
@@ -107,50 +107,17 @@ def generate_slug(text: str, max_words: int = 5) -> str:
     return slug or "research"
 
 
-class WorkspaceChangelog:
-    """Manages CHANGELOG.md as a chronological lab notebook for research sessions.
-
-    Inspired by Feynman's workspace changelog convention — tracks what changed,
-    what failed, what was verified, and next steps across research sessions.
-    """
+class ResearchLog:
+    """An append-only lab notebook for research sessions, kept in ``.pythia/research/LOG.md``."""
 
     def __init__(self, workspace_dir: Path | str | None = None):
-        self.workspace_dir = Path(workspace_dir) if workspace_dir else Path.cwd()
-        self.changelog_path = self.workspace_dir / "CHANGELOG.md"
+        root = Path(workspace_dir) if workspace_dir else Path.cwd()
+        self.directory = root / ".pythia" / "research"
+        self.path = self.directory / "LOG.md"
 
-    def _ensure_header(self) -> str:
-        if self.changelog_path.exists():
-            return self.changelog_path.read_text()
-        return "# Research Workspace Changelog\n\n"
-
-    def append_entry(
-        self,
-        slug: str,
-        action: str,
-        details: str = "",
-        status: str = "in_progress",
-        next_step: str = "",
-    ) -> str:
-        """Append a changelog entry and return the full updated content.
-
-        Args:
-            slug: Research topic slug
-            action: What was done (e.g., "Completed round 1", "Gap analysis found 2 missing areas")
-            details: Additional context
-            status: One of in_progress, verified, blocked, completed, failed
-            next_step: Recommended next action
-        """
-        existing = self._ensure_header()
+    def append(self, slug: str, action: str, details: str = "") -> None:
+        """Add one entry: which session, what happened, and any detail worth keeping."""
+        self.directory.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-        entry = f"## [{timestamp}] `{slug}` — {action}\n"
-        if details:
-            entry += f"\n{details}\n"
-        entry += f"\n**Status:** {status}\n"
-        if next_step:
-            entry += f"**Next:** {next_step}\n"
-        entry += "\n"
-
-        new_content = existing.rstrip() + "\n" + entry
-        self.changelog_path.write_text(new_content)
-        return new_content
+        with self.path.open("a") as log:
+            log.write(f"## [{timestamp}] `{slug}` — {action}\n\n{details}\n\n")

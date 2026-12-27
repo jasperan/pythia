@@ -5,6 +5,7 @@ server:
 ollama:
   base_url: "http://localhost:11434"
   model: "qwen3.5:9b"
+  num_ctx: 16384  # Ollama's own default is 4096 and silently drops the rest
 
 searxng:
   base_url: "http://localhost:8889"
@@ -16,8 +17,8 @@ oracle:
   dsn: "localhost:1523/FREEPDB1"
   user: "pythia"
   password: "pythia"  # pragma: allowlist secret
-  cache_similarity_threshold: 0.85
-  embedding_model: "ALL_MINILM_L6_V2"
+  cache_similarity_threshold: 0.75  # shortlist only; cache_verify makes the decision
+  cache_verify: true
   cache_max_age_hours: 0  # 0 = unlimited; >0 bypasses stale cache for time-sensitive queries
 
 research:

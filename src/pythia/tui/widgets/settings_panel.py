@@ -32,16 +32,17 @@ class SettingsPanel(Vertical):
             self.key = key
             self.value = value
 
-    def __init__(self, config: PythiaConfig, **kwargs) -> None:
+    def __init__(self, config: PythiaConfig, api_base: str, **kwargs) -> None:
         super().__init__(**kwargs)
         self._config = config
+        self._api_base = api_base
 
     def compose(self) -> ComposeResult:
         yield Label("Settings", id="settings-title")
         yield Label("Model:")
         yield Select(
-            [(self._config.ollama.model, self._config.ollama.model)],
-            value=self._config.ollama.model,
+            [(self._config.model, self._config.model)],
+            value=self._config.model,
             id="model-select",
         )
         yield Label("Deep search:")
@@ -50,14 +51,13 @@ class SettingsPanel(Vertical):
     async def load_models(self) -> None:
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(f"{self._config.ollama.base_url}/api/tags")
-                data = resp.json()
-                models = [(m["name"], m["name"]) for m in data.get("models", [])]
+                resp = await client.get(f"{self._api_base}/models")
+                models = [(name, name) for name in resp.json().get("models", [])]
                 if models:
                     select = self.query_one("#model-select", Select)
                     select.set_options(models)
         except Exception as exc:
-            # The Ollama model list is a convenience; the configured model stays selected.
+            # The model list is a convenience; the configured model stays selected.
             logger.debug("model list refresh skipped: %s", exc)
 
     def on_select_changed(self, event: Select.Changed) -> None:

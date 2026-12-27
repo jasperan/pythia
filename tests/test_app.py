@@ -70,7 +70,7 @@ def app(mock_config):
 
 @pytest.fixture
 def client(app):
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://localhost") as c:
         yield c
 
 
@@ -96,7 +96,7 @@ def test_history_validation(client):
     resp = client.get("/history?limit=0")
     assert resp.status_code == 422
 
-    resp = client.get("/history?limit=101")
+    resp = client.get("/history?limit=1001")
     assert resp.status_code == 422
 
 

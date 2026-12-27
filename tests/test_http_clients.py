@@ -228,3 +228,26 @@ async def test_searxng_health_failure():
         MockClient.return_value = mock_http
 
         assert await client.health() is False
+
+
+@pytest.mark.asyncio
+async def test_searxng_drops_unrelated_results_unless_too_few_would_remain():
+    def rate(_query, texts):
+        return [0.9 if "tomato" in text else 0.1 for text in texts]
+
+    async def titles(names):
+        client = SearxngClient(base_url="http://x", similarity=rate)
+        response = MagicMock()
+        response.json.return_value = {
+            "results": [{"title": t, "url": f"https://e.com/{i}"} for i, t in enumerate(names)]
+        }
+        client._client = AsyncMock(is_closed=False)
+        client._client.get = AsyncMock(return_value=response)
+        return [(r.index, r.title) for r in await client.search("pruning tomatoes")]
+
+    assert await titles(["tomato a", "cisco", "tomato b", "tomato c"]) == [
+        (1, "tomato a"),
+        (2, "tomato b"),
+        (3, "tomato c"),
+    ]
+    assert len(await titles(["tomato a", "cisco", "huawei", "ni"])) == 4

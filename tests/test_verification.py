@@ -1,116 +1,102 @@
-"""Tests for research report verification prompt construction."""
-
-from __future__ import annotations
+"""Reviewing a report sentence by sentence."""
 
 import json
 
-import pytest
+from pythia.verification import review_report
 
-from pythia.verification import verify_report
-
-
-class CapturingLLM:
-    model = "test-model"
-
-    def __init__(self):
-        self.user_prompt = ""
-
-    async def generate(
-        self,
-        system: str,
-        user: str,
-        json_mode: bool = False,
-        model: str | None = None,
-    ) -> str:
-        self.user_prompt = user
-        return json.dumps({"claims_checked": 1, "issues": [], "status": "pass", "summary": "ok"})
+SOURCES = [
+    {"index": 1, "snippet": "Delphi", "evidence": "The oracle sat at Delphi. It closed in 393."},
+    {"index": 2, "snippet": "Priestesses held the office for life and gave answers on 9 days."},
+]
 
 
-@pytest.mark.asyncio
-async def test_verify_report_includes_source_excerpts_for_cited_sources():
-    llm = CapturingLLM()
-    report = "Python 3.13 added an experimental JIT compiler [38]."
-    sources = [
-        {
-            "index": 1,
-            "title": "Uncited",
-            "url": "https://example.com/uncited",
-            "snippet": "This should not be the only source context.",
-        },
-        {
-            "index": 38,
-            "title": "Python 3.13 whatsnew",
-            "url": "https://docs.python.org/3/whatsnew/3.13.html",
-            "snippet": "Python 3.13 includes an experimental just-in-time compiler.",
-        },
-    ]
+class Reviewer:
+    """Answers with the given reviews, and keeps what it was asked."""
 
-    result = await verify_report(llm, "Python 3.13", report, sources, "test-model")
+    def __init__(self, *reviews):
+        self.reviews = list(reviews)
+        self.prompts = []
 
-    assert result.status == "pass"
-    assert "[38] Python 3.13 whatsnew" in llm.user_prompt
-    assert (
-        "Source excerpt: Python 3.13 includes an experimental just-in-time compiler."
-        in llm.user_prompt
+    async def generate(self, system, user, json_mode=False, model=None):
+        self.prompts.append(user)
+        review = self.reviews.pop(0)
+        return review if isinstance(review, str) else json.dumps({"unsupported": review})
+
+
+async def test_a_supported_report_is_left_alone():
+    report = "# Delphi\n\nThe oracle sat at Delphi [1]."
+    llm = Reviewer([])
+    assert await review_report(llm, report, SOURCES, "m") == (
+        report,
+        await _result(report, []),
     )
+    assert "Source [1] says: The oracle sat at Delphi." in llm.prompts[0]
 
 
-@pytest.mark.asyncio
-async def test_verify_report_normalizes_unknown_status_to_fail():
-    class BadStatusLLM:
-        model = "test-model"
+async def _result(report, review):
+    return (await review_report(Reviewer(review), report, SOURCES, "m"))[1]
 
-        async def generate(
-            self,
-            system: str,
-            user: str,
-            json_mode: bool = False,
-            model: str | None = None,
-        ) -> str:
-            return json.dumps(
-                {
-                    "claims_checked": 3,
-                    "issues": [],
-                    "status": "all_claims_unsupported",
-                    "summary": "Could not support the report.",
-                }
-            )
 
-    result = await verify_report(
-        BadStatusLLM(),
-        "Python 3.13",
-        "Python 3.13 added a JIT compiler [1].",
-        [{"index": 1, "title": "Source", "url": "https://example.com", "snippet": "snippet"}],
-        "test-model",
+async def test_only_the_failing_sentences_change():
+    report = (
+        "## Life\n\n"
+        "The oracle sat at Delphi [1]. Its priestess ruled Greece for centuries [2]. It is famous.\n\n"
+        "- **Office:** Held for a decade by every priestess [2].\n"
+        "- **Closing:** The oracle closed in 393 [1].\n\n"
+        "## Wealth\n\n"
+        "The treasury was the largest in the ancient world [1].\n"
     )
-
+    fixed, result = await review_report(
+        Reviewer(
+            [
+                {"claim": 2, "why": "Nothing about ruling.", "fix": ""},
+                {"claim": 3, "why": "It was for life.", "fix": "**Office:** Held for life"},
+                {"claim": 5, "why": "Not mentioned.", "fix": None},
+            ]
+        ),
+        report,
+        SOURCES,
+        "m",
+    )
+    assert fixed == (
+        "## Life\n\n"
+        "The oracle sat at Delphi [1]. It is famous.\n\n"
+        "- **Office:** Held for life [2]\n"
+        "- **Closing:** The oracle closed in 393 [1]."
+    )
+    assert [i["action"] for i in result.issues] == ["removed", "corrected", "removed"]
     assert result.status == "fail"
-    assert "unsupported status" in result.summary
+    assert "3 of 5 cited sentences" in result.summary
 
 
-@pytest.mark.asyncio
-async def test_verify_report_locally_verifies_evidence_ledger():
-    class ShouldNotBeCalledLLM:
-        model = "test-model"
-
-        async def generate(self, *args, **kwargs) -> str:
-            raise AssertionError("Evidence ledger verification should not call the LLM")
-
-    result = await verify_report(
-        ShouldNotBeCalledLLM(),
-        "Python 3.13",
-        "# Evidence Ledger Report\n\n- [1] Source title: source excerpt",
-        [
-            {
-                "index": 1,
-                "title": "Source",
-                "url": "https://example.com",
-                "snippet": "source excerpt",
-            }
-        ],
-        "test-model",
+async def test_a_correction_with_a_new_number_is_not_trusted():
+    report = "Answers were given on many days [2]. The oracle sat at Delphi [1]."
+    fixed, result = await review_report(
+        Reviewer([{"claim": 1, "why": "?", "fix": "Answers were given on 12 days [2]."}]),
+        report,
+        SOURCES,
+        "m",
     )
+    assert fixed == "The oracle sat at Delphi [1]."
+    assert result.issues[0]["action"] == "removed"
 
-    assert result.status == "pass_with_notes"
-    assert result.claims_checked == 1
-    assert "locally verified" in result.summary
+
+async def test_table_rows_are_reported_but_kept():
+    report = "| Site | Open |\n|---|---|\n| Delphi oracle | always, every day [2] |"
+    fixed, result = await review_report(
+        Reviewer([{"claim": 1, "why": "9 days.", "fix": "x"}]), report, SOURCES, "m"
+    )
+    assert fixed == report
+    assert result.issues[0]["action"] == "kept"
+
+
+async def test_a_review_that_did_not_happen_is_not_a_pass():
+    report = "The oracle sat at Delphi [1]."
+    for answer in ("not json", "{}", '{"unsupported": [{"claim": "first"}]}'):
+        fixed, result = await review_report(Reviewer(answer), report, SOURCES, "m")
+        assert (fixed, result.status) == (report, "unchecked")
+
+
+async def test_a_report_without_citations_fails():
+    _, result = await review_report(Reviewer(), "The oracle sat at Delphi.", SOURCES, "m")
+    assert result.status == "fail"

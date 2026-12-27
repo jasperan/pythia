@@ -28,7 +28,6 @@ oracle:
   user: "pythia"
   password: "pythia"  # pragma: allowlist secret
   cache_similarity_threshold: 0.90
-  embedding_model: "ALL_MINILM_L6_V2"
 tui:
   theme: "dark"
 """
@@ -57,7 +56,7 @@ ollama:
     assert cfg.server.port == 8900
     assert cfg.searxng.base_url == "http://localhost:8889"
     assert cfg.searxng.categories == ["general"]
-    assert cfg.oracle.cache_similarity_threshold == 0.85
+    assert cfg.oracle.cache_similarity_threshold == 0.75
 
 
 def test_resolve_config_path_prefers_explicit_path_over_env(monkeypatch, tmp_path):
@@ -84,3 +83,16 @@ def test_resolve_config_path_returns_none_when_default_missing(monkeypatch, tmp_
     monkeypatch.delenv("PYTHIA_CONFIG", raising=False)
 
     assert resolve_config_path("pythia.yaml") is None
+
+
+def test_any_setting_can_come_from_the_environment(monkeypatch, tmp_path):
+    """Containers configure Pythia through PYTHIA_<SECTION>_<FIELD>, which beats the file."""
+    path = tmp_path / "pythia.yaml"
+    path.write_text("ollama:\n  base_url: http://file\nserver:\n  port: 1\n")
+    monkeypatch.setenv("PYTHIA_OLLAMA_BASE_URL", "http://ollama:11434")
+    monkeypatch.setenv("PYTHIA_SERVER_PORT", "9001")
+    monkeypatch.setenv("PYTHIA_SERVER_ALLOWED_HOSTS", "localhost, pythia.lan")
+    cfg = load_config(path)
+    assert cfg.ollama.base_url == "http://ollama:11434"
+    assert cfg.server.port == 9001
+    assert cfg.server.allowed_hosts == ["localhost", "pythia.lan"]

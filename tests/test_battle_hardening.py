@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from pythia.server.search import SearchOrchestrator, EventType
 from pythia.server.searxng import SearchResult
-from pythia.server.oracle_cache import OracleCache, CacheEntry
+from pythia.server.oracle_cache import CacheEntry, CacheLookup, OracleCache
 
 
 # --- Race condition / thread safety ---
@@ -26,7 +26,7 @@ async def test_search_concurrent_model_override_no_mutation():
 
     mock_ollama.generate_stream = fake_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
     mock_searxng = AsyncMock()
@@ -57,7 +57,7 @@ async def test_search_searxng_connection_error():
     mock_ollama.model = "test"
     mock_ollama.generate_suggestions = AsyncMock(return_value=[])
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_searxng = AsyncMock()
     mock_searxng.search = AsyncMock(side_effect=ConnectionError("refused"))
 
@@ -80,7 +80,7 @@ async def test_search_searxng_timeout():
     mock_ollama.model = "test"
     mock_ollama.generate_suggestions = AsyncMock(return_value=[])
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_searxng = AsyncMock()
     mock_searxng.search = AsyncMock(side_effect=httpx.ReadTimeout("timed out"))
 
@@ -109,7 +109,7 @@ async def test_search_ollama_error_during_stream():
 
     mock_ollama.generate_stream = failing_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_searxng = AsyncMock()
     mock_searxng.search = AsyncMock(
         return_value=[
@@ -142,7 +142,7 @@ async def test_search_ollama_empty_response():
 
     mock_ollama.generate_stream = empty_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
     mock_searxng = AsyncMock()
@@ -157,10 +157,10 @@ async def test_search_ollama_empty_response():
     async for event in orch.search("test"):
         events.append(event)
 
-    # Should still complete and store (empty answer is valid)
+    # An empty answer is a failure, and must not be served to the next person who asks.
     done = next(e for e in events if e.event_type == EventType.DONE)
-    assert done.data["cache_hit"] is False
-    mock_cache.store.assert_called_once()
+    assert "empty answer" in done.data["error"]
+    mock_cache.store.assert_not_called()
 
 
 # --- Deep search mode ---
@@ -178,7 +178,7 @@ async def test_search_deep_mode_with_scraper():
 
     mock_ollama.generate_stream = fake_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
     mock_searxng = AsyncMock()
@@ -219,7 +219,7 @@ async def test_search_unicode_query():
 
     mock_ollama.generate_stream = fake_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1,0.2]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1,0.2]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
     mock_searxng = AsyncMock()
@@ -245,9 +245,7 @@ async def test_search_unicode_query():
 async def test_cache_lookup_no_pool():
     cache = OracleCache.__new__(OracleCache)
     cache._pool = None
-    entry, embedding = await cache.lookup("test")
-    assert entry is None
-    assert embedding == ""
+    assert await cache.lookup("test") == CacheLookup(None, "")
 
 
 @pytest.mark.asyncio

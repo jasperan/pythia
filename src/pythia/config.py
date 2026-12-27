@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal, get_origin
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -12,7 +12,30 @@ from pydantic import BaseModel, Field, model_validator
 DEFAULT_CONFIG_NAME = "pythia.yaml"
 
 
-class ServerConfig(BaseModel):
+class _Section(BaseModel):
+    """A config section whose every field can be set as ``PYTHIA_<SECTION>_<FIELD>``.
+
+    The environment wins over ``pythia.yaml``, so a container or a shell can point at different
+    services, or supply a password, without editing a tracked file. Lists are comma-separated.
+    """
+
+    env_section: ClassVar[str] = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def env_overrides(cls, data):
+        data = dict(data) if isinstance(data, dict) else {}
+        for name, info in cls.model_fields.items():
+            value = os.environ.get(f"PYTHIA_{cls.env_section}_{name.upper()}")
+            if value:
+                is_list = get_origin(info.annotation) is list
+                data[name] = [v.strip() for v in value.split(",")] if is_list else value
+        return data
+
+
+class ServerConfig(_Section):
+    env_section: ClassVar[str] = "SERVER"
+
     # Loopback by default: the API has no authentication, so binding every interface would expose
     # search/research endpoints (and cache deletion) to the local network.
     host: str = "127.0.0.1"
@@ -22,14 +45,24 @@ class ServerConfig(BaseModel):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+    # Host headers the server answers to. Without this check a website could rebind its own DNS name
+    # to 127.0.0.1 and talk to Pythia as a same-origin page. Add your hostname to serve a LAN.
+    allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
 
 
-class OllamaConfig(BaseModel):
+class OllamaConfig(_Section):
+    env_section: ClassVar[str] = "OLLAMA"
+
     base_url: str = "http://localhost:11434"
     model: str = "qwen3.5:9b"
+    # Ollama loads models with a 4k window unless told otherwise and silently drops whatever does
+    # not fit. A research synthesis prompt alone runs to roughly 10k tokens.
+    num_ctx: int = 16384
 
 
-class OciGenAIConfig(BaseModel):
+class OciGenAIConfig(_Section):
+    env_section: ClassVar[str] = "OCI_GENAI"
+
     base_url: str = "http://localhost:9999/v1"
     model: str = "xai.grok-4"
     api_key: str = "oci-genai"
@@ -37,55 +70,39 @@ class OciGenAIConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def env_overrides(cls, data):
-        """Allow environment variables to override OCI GenAI proxy config."""
-        if not isinstance(data, dict):
-            data = {}
-        for field_name, env_var in [
-            ("base_url", "PYTHIA_OCI_GENAI_BASE_URL"),
-            ("model", "PYTHIA_OCI_GENAI_MODEL"),
-            ("api_key", "PYTHIA_OCI_GENAI_API_KEY"),
-            ("api_key", "OCI_PROXY_API_KEY"),
-            ("timeout_read", "PYTHIA_OCI_GENAI_TIMEOUT_READ"),
-        ]:
-            val = os.environ.get(env_var)
-            if val:
-                data[field_name] = int(val) if field_name == "timeout_read" else val
+    def shared_proxy_key(cls, data):
+        """The proxy reads OCI_PROXY_API_KEY, so accept the same variable on this side."""
+        data = dict(data) if isinstance(data, dict) else {}
+        if key := os.environ.get("OCI_PROXY_API_KEY"):
+            data["api_key"] = key
         return data
 
 
-class SearxngConfig(BaseModel):
+class SearxngConfig(_Section):
+    env_section: ClassVar[str] = "SEARXNG"
+
     base_url: str = "http://localhost:8889"
     max_results: int = 8
     categories: list[str] = Field(default_factory=lambda: ["general"])
 
 
-class OracleConfig(BaseModel):
+class OracleConfig(_Section):
+    env_section: ClassVar[str] = "ORACLE"
+
     dsn: str = "localhost:1523/FREEPDB1"
     user: str = "pythia"
     password: str = ""
-    cache_similarity_threshold: float = 0.85
-    embedding_model: str = "ALL_MINILM_L6_V2"
+    # Cosine similarity a stored question needs before it is even considered. This only shortlists:
+    # with cache_verify on, a second model decides whether the two questions share an answer.
+    cache_similarity_threshold: float = 0.75
+    cache_verify: bool = True
     # 0 = unlimited; >0 bypasses stale cache for time-sensitive queries
     cache_max_age_hours: float = 0.0
 
-    @model_validator(mode="before")
-    @classmethod
-    def env_overrides(cls, data):
-        """Allow environment variables to override sensitive Oracle config."""
-        if isinstance(data, dict):
-            for field_name, env_var in [
-                ("dsn", "PYTHIA_ORACLE_DSN"),
-                ("user", "PYTHIA_ORACLE_USER"),
-                ("password", "PYTHIA_ORACLE_PASSWORD"),
-            ]:
-                val = os.environ.get(env_var)
-                if val:
-                    data[field_name] = val
-        return data
 
+class ResearchConfig(_Section):
+    env_section: ClassVar[str] = "RESEARCH"
 
-class ResearchConfig(BaseModel):
     max_rounds: int = 3
     max_sub_queries: int = 5
     deep_scrape: bool = True
@@ -95,7 +112,9 @@ class ResearchConfig(BaseModel):
     evolution_check: bool = True
 
 
-class TuiConfig(BaseModel):
+class TuiConfig(_Section):
+    env_section: ClassVar[str] = "TUI"
+
     theme: str = "dark"
 
 
@@ -108,6 +127,15 @@ class PythiaConfig(BaseModel):
     oracle: OracleConfig = Field(default_factory=OracleConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
     tui: TuiConfig = Field(default_factory=TuiConfig)
+
+    @property
+    def model(self) -> str:
+        """The model of whichever backend is active."""
+        return self.ollama.model if self.backend == "ollama" else self.oci_genai.model
+
+    def use_model(self, name: str) -> None:
+        """Switch the active backend to another model."""
+        (self.ollama if self.backend == "ollama" else self.oci_genai).model = name
 
 
 def load_config(path: str | Path) -> PythiaConfig:

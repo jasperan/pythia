@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 from pythia.server.search import SearchOrchestrator, EventType, is_time_sensitive
 from pythia.server.searxng import SearchResult
-from pythia.server.oracle_cache import CacheEntry
+from pythia.server.oracle_cache import CacheEntry, CacheLookup
 
 
 # --- Time-sensitivity heuristic ---
@@ -113,7 +113,7 @@ async def test_search_stale_cache_hit_bypasses_and_researches():
 
     old = _cached_entry(datetime.now(timezone.utc) - timedelta(days=10))
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(old, "[0.1]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(old, "[0.1]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
 
@@ -155,7 +155,7 @@ async def test_search_fresh_cache_hit_serves_cached_answer():
 
     fresh = _cached_entry(datetime.now(timezone.utc) - timedelta(hours=1))
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(fresh, "[0.1]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(fresh, "[0.1]"))
     mock_cache.record_search = AsyncMock()
 
     mock_searxng = AsyncMock()

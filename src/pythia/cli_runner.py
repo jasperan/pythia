@@ -7,7 +7,8 @@ import sys
 from collections.abc import AsyncIterator, Callable
 
 from pythia.config import PythiaConfig
-from pythia.embeddings import generate_embedding_list, MODEL_NAME, DIMENSIONS
+from pythia.embeddings import DIMENSIONS, MODEL_NAME, generate_embedding_list, similarities
+from pythia.paths import skills_dir
 from pythia.server.llm_client import LLMClient, create_llm_client
 from pythia.server.oracle_cache import OracleCache
 from pythia.server.research import ResearchAgent, ResearchEventType
@@ -43,12 +44,13 @@ def _build_clients(
         user=cfg.oracle.user,
         password=cfg.oracle.password,
         similarity_threshold=cfg.oracle.cache_similarity_threshold,
-        embedding_model=cfg.oracle.embedding_model,
+        verify=cfg.oracle.cache_verify,
     )
     searxng = SearxngClient(
         base_url=cfg.searxng.base_url,
         max_results=cfg.searxng.max_results,
         categories=cfg.searxng.categories,
+        similarity=similarities,
     )
     return ollama, cache, searxng
 
@@ -67,14 +69,7 @@ async def run_query(
     ollama, cache, searxng = _build_clients(cfg, model_override=model_override)
 
     if use_cache:
-        try:
-            await cache.connect()
-        except Exception as e:
-            print(
-                f"Warning: Oracle cache unavailable ({e}), proceeding without cache",
-                file=sys.stderr,
-            )
-            use_cache = False
+        await cache.connect()
 
     orchestrator = SearchOrchestrator(
         ollama=ollama,
@@ -89,8 +84,85 @@ async def run_query(
         else:
             await _flat_query(orchestrator, query, model_override, deep, include_embedding)
     finally:
-        if use_cache:
-            await cache.close()
+        await _close(ollama, cache, searxng)
+
+
+async def _close(*clients) -> None:
+    for client in clients:
+        await client.close()
+
+
+async def run_ask(cfg: PythiaConfig, question: str, *, deep: bool, fresh: bool) -> bool:
+    """Answer a question for a person at a terminal. Returns False when there is no answer."""
+    from rich.console import Console
+    from rich.live import Live
+    from rich.markdown import Markdown
+    from rich.markup import escape
+
+    from pythia.server.grounding import cited_indices
+    from pythia.tui.sanitize import sanitize_payload
+
+    console = Console()
+    ollama, cache, searxng = _build_clients(cfg)
+    await cache.connect()
+    orchestrator = SearchOrchestrator(
+        ollama=ollama,
+        cache=cache,
+        searxng=searxng,
+        cache_max_age_hours=cfg.oracle.cache_max_age_hours,
+    )
+    answer, sources, notes, done = "", [], [], {}
+    try:
+        with (
+            console.status("Searching...") as status,
+            Live(console=console, refresh_per_second=12, transient=True) as live,
+        ):
+            async for event in orchestrator.search(question, deep=deep, fresh=fresh):
+                data = sanitize_payload(event.data)
+                if event.event_type == EventType.STATUS and not answer:
+                    status.update(escape(data["message"]))
+                elif event.event_type == EventType.CACHE:
+                    if data["state"] == "hit":
+                        notes.append(f'From memory: answered before as "{data["query"]}"')
+                    else:
+                        notes.append(
+                            f'Not reused: "{data["query"]}" is close, but {data["reason"]}'
+                        )
+                elif event.event_type == EventType.SOURCE:
+                    sources.append(data)
+                elif event.event_type == EventType.TOKEN:
+                    status.stop()
+                    answer += data["content"]
+                    # Only the tail while streaming; Live cannot scroll past the screen.
+                    tail = "\n".join(answer.splitlines()[-(console.height - 4) :])
+                    live.update(Markdown(tail))
+                elif event.event_type == EventType.GROUNDING and data["total_claims"]:
+                    notes.append(
+                        f"{data['grounded_claims']} of {data['total_claims']} cited sentences "
+                        "match their sources"
+                    )
+                elif event.event_type == EventType.DONE:
+                    done = data
+    finally:
+        await _close(ollama, cache, searxng)
+
+    if "error" in done:
+        console.print(f"[red]{escape(done['error'])}[/]")
+        return False
+    console.print(Markdown(answer))
+    console.print()
+    cited = set(cited_indices(answer))
+    for source in sources:
+        if source["index"] in cited:
+            console.print(
+                f"[bold]{source['index']:>3}[/] {escape(source['title'])}", highlight=False
+            )
+            console.print(f"    [dim]{escape(source['url'])}[/]", highlight=False, soft_wrap=True)
+    notes.append(f"{done['response_time_ms'] / 1000:.1f} s, {done['model']}")
+    console.print()
+    for note in notes:
+        console.print(f"[dim]{escape(note)}[/]", highlight=False)
+    return True
 
 
 async def _run_agent_events(
@@ -105,24 +177,26 @@ async def _run_agent_events(
 ) -> None:
     """Shared driver for every research mode.
 
-    Builds the client trio, connects the cache (logging ``cache_warning`` on
-    failure), constructs the agent, and renders the event stream produced by
+    Builds the client trio, connects the cache (printing ``cache_warning`` when
+    it does not answer), constructs the agent, and renders the event stream produced by
     ``make_events`` either as streamed NDJSON or a single flat JSON report.
     """
     ollama, cache, searxng = _build_clients(cfg, model_override=model_override)
-
-    cache_connected = False
-    try:
-        await cache.connect()
-        cache_connected = True
-    except Exception as e:
-        print(f"Warning: Oracle cache unavailable ({e}), {cache_warning}", file=sys.stderr)
+    await cache.connect()
+    if not await cache.health():
+        print(f"Warning: Oracle is not reachable, {cache_warning}", file=sys.stderr)
 
     research_config = cfg.research
     if max_rounds is not None:
         research_config = research_config.model_copy(update={"max_rounds": max_rounds})
 
-    agent = ResearchAgent(ollama=ollama, cache=cache, searxng=searxng, config=research_config)
+    agent = ResearchAgent(
+        ollama=ollama,
+        cache=cache,
+        searxng=searxng,
+        config=research_config,
+        skills_dir=skills_dir(),
+    )
     events = make_events(agent)
 
     try:
@@ -131,8 +205,7 @@ async def _run_agent_events(
         else:
             await _flat_research_events(agent, report_label, events, model_override)
     finally:
-        if cache_connected:
-            await cache.close()
+        await _close(ollama, cache, searxng)
 
 
 async def run_research(
@@ -211,7 +284,7 @@ async def _flat_research_events(
     event_stream,
     model_override: str | None,
 ) -> None:
-    tokens = []
+    report = ""
     findings = []
     plan = []
     recalled = []
@@ -219,8 +292,8 @@ async def _flat_research_events(
     done_data = {}
 
     async for event in event_stream:
-        if event.event_type == ResearchEventType.TOKEN:
-            tokens.append(event.data.get("content", ""))
+        if event.event_type == ResearchEventType.REPORT:
+            report = event.data["content"]
         elif event.event_type == ResearchEventType.FINDING:
             findings.append(event.data)
         elif event.event_type == ResearchEventType.PLAN:
@@ -238,7 +311,7 @@ async def _flat_research_events(
 
     result = {
         "query": query,
-        "report": "".join(tokens),
+        "report": report,
         "sub_queries": plan,
         "findings": findings,
         "recalled_findings": recalled,
@@ -346,7 +419,7 @@ async def run_autoresearch(
             files_in_scope=scoped_files,
             metric_direction=metric_direction,
             max_iterations=max_iterations,
-            model=model_override or cfg.ollama.model,
+            model=model_override or cfg.model,
             target=target,
         ):
             line = json.dumps({"event": event.event_type.value, "data": event.data})
@@ -362,7 +435,7 @@ async def run_autoresearch(
             files_in_scope=scoped_files,
             metric_direction=metric_direction,
             max_iterations=max_iterations,
-            model=model_override or cfg.ollama.model,
+            model=model_override or cfg.model,
             target=target,
         ):
             if event.event_type == AutoresearchEventType.STATUS:
