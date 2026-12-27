@@ -290,7 +290,7 @@ async def test_searxng_asks_again_with_key_words_when_little_is_relevant():
 async def test_searxng_drops_other_versions_and_scripts_of_a_page():
     titles = [
         "What's New In Python 3.12 — Python 3.12.16 documentation",
-        "What's New In Python 3.12 — Python 3.13.7 documentation",
+        "What’s New In Python 3.12 — Python 3.13.7 documentation",
         "Python 3.12 有什么新变化 — Python 3.12.10 文档",
         "Python 3.12 is out",
     ]

@@ -53,7 +53,8 @@ def _same_page(url: str, title: str) -> tuple[str, str]:
 
     Short titles say too little to go by, so those stay apart.
     """
-    name = re.split(r"\s[-|—–:]\s", title, maxsplit=1)[0].strip().lower()
+    name = re.split(r"\s[-|—–:]\s", title, maxsplit=1)[0].lower()
+    name = re.sub(r"[^\w.]+", " ", name)
     return urlsplit(url).netloc, name if len(name) >= 15 else url
 
 

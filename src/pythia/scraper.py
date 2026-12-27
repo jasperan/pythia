@@ -102,8 +102,12 @@ def select_passages(text: str, question: str, budget: int) -> str:
     for line in filter(None, map(str.strip, text.splitlines())):
         if passages and len(passages[-1]) + len(line) < 400:
             passages[-1] += f"\n{line}"
-        else:
-            passages.extend(line[i : i + 800] for i in range(0, len(line), 800))
+            continue
+        passages.append("")
+        for sentence in re.split(r"(?<=[.!?。])\s+", line):
+            if passages[-1] and len(passages[-1]) + len(sentence) > 800:
+                passages.append("")
+            passages[-1] = f"{passages[-1]} {sentence}".lstrip()
 
     wanted = {w for w in re.findall(r"\w{3,}", question.lower())}
     seen_in = {w: sum(w in p.lower() for p in passages) for w in wanted}

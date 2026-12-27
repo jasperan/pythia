@@ -190,7 +190,7 @@ export class CitedText {
    * Put each note level with its first citation, pushing down any that would overlap. A source cited
    * again further down, where its note has scrolled away, gets a short one there.
    */
-  #place() {
+  #place({ settled = true } = {}) {
     if (getComputedStyle(this.margin).position !== "absolute") {
       this.element.parentElement?.style.removeProperty("min-height");
       return;
@@ -218,7 +218,7 @@ export class CitedText {
     for (const [key, note] of this.notes) if (!used.has(key)) this.#dropNote(key, note);
     // Keep room for notes that reach below the text, without pushing down what follows it.
     const parent = this.element.parentElement;
-    if (parent) {
+    if (parent && settled) {
       const offset = this.element.getBoundingClientRect().top - parent.getBoundingClientRect().top;
       parent.style.minHeight = `${Math.round(offset + free)}px`;
     }
@@ -236,16 +236,19 @@ export class CitedText {
     if (this.lit === index && !claim) return;
     this.lit = index;
     for (const node of this.element.querySelectorAll(".lit")) node.classList.remove("lit");
-    if (index == null) return;
-    const quote = claim && this.claims[claim.dataset.claim]?.quotes?.[index];
-    for (const words of this.margin.querySelectorAll(`[data-source="${index}"] .note-snippet`)) {
-      words.textContent = quote ? `“${quote}”` : this.sources.get(index).snippet;
+    if (index != null) {
+      const quote = claim && this.claims[claim.dataset.claim]?.quotes?.[index];
+      for (const words of this.margin.querySelectorAll(`[data-source="${index}"] .note-snippet`)) {
+        words.textContent = quote ? `“${quote}”` : this.sources.get(index).snippet;
+      }
+      for (const node of this.element.querySelectorAll(`[data-source="${index}"]`)) {
+        node.classList.add("lit");
+        if (!claim) node.closest("[data-claim]")?.classList.add("lit");
+      }
+      claim?.classList.add("lit");
     }
-    for (const node of this.element.querySelectorAll(`[data-source="${index}"]`)) {
-      node.classList.add("lit");
-      if (!claim) node.closest("[data-claim]")?.classList.add("lit");
-    }
-    claim?.classList.add("lit");
+    // The lit note shows its passage and needs more room.
+    this.#place({ settled: false });
   }
 }
 

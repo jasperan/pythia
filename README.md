@@ -103,7 +103,7 @@ catches a figure the source never mentions, but not a sentence that uses the rig
 the wrong thing.
 
 **How fast is it?** With qwen3.5:9b on an NVIDIA A10 shared with other work, the median answer took
-6.8 s from the web and 0.14 s from memory. Research took 5 to 10 minutes.
+14 s from the web and under 0.1 s from memory. Research took 7 to 9 minutes.
 
 ## How it works
 
