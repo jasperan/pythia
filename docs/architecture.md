@@ -25,9 +25,12 @@ own, because that is what gets searched, matched and stored.
 
 Search results that have nothing to do with the question are dropped by embedding similarity. In 24 test searches every
 relevant result scored 0.35 or more and 99% of results for other questions 0.29 or less, so the
-limit is 0.32. If fewer than three would remain, all are kept.
+limit is 0.3. If hardly anything is left, the search is repeated with the key words alone.
 
-Answers without sources, with errors, or from an empty search are never stored.
+Searches go out one at a time and in the language of the question. Bursts from one address are what
+makes search engines refuse it.
+
+Answers that cite nothing, that failed, or that came from an empty search are never stored.
 
 ## When memory is allowed to answer
 

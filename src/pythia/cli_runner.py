@@ -11,7 +11,7 @@ from pythia.embeddings import DIMENSIONS, MODEL_NAME, generate_embedding_list, s
 from pythia.paths import skills_dir
 from pythia.server.llm_client import LLMClient, create_llm_client
 from pythia.server.oracle_cache import OracleCache
-from pythia.server.research import ResearchAgent, ResearchEventType
+from pythia.server.research import ResearchAgent, ResearchEventType, ResearchFailed
 from pythia.server.search import EventType, SearchOrchestrator
 from pythia.server.searxng import SearxngClient
 
@@ -204,6 +204,9 @@ async def _run_agent_events(
             await _stream_research_events(events)
         else:
             await _flat_research_events(agent, report_label, events, model_override)
+    except ResearchFailed as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
     finally:
         await _close(ollama, cache, searxng)
 

@@ -1,6 +1,6 @@
 // Research: the library, a run while it happens, and a stored report.
 
-import { get, remove, stream } from "../api.js";
+import { get, Offline, remove, stream } from "../api.js";
 import { settings } from "../app.js";
 import { questionField } from "../composer.js";
 import { ago, button, count, duration, h, put } from "../dom.js";
@@ -110,16 +110,28 @@ export function libraryView(page) {
 
 export function runView(page, { params: [id] }) {
   const controller = new AbortController();
-  const view = new RunView(id);
+  let view;
   page.classList.add("report-page");
-  page.append(view.element);
+  const follow = async () => {
+    view?.stop();
+    view = new RunView(id);
+    page.replaceChildren(view.element);
+    const { events } = await stream(`/runs/${id}`, { signal: controller.signal });
+    for await (const { type, data } of events) view.receive(type, data);
+    view.ended();
+  };
   (async () => {
-    try {
-      const { events } = await stream(`/runs/${id}`, { signal: controller.signal });
-      for await (const { type, data } of events) view.receive(type, data);
-      view.ended();
-    } catch (error) {
-      if (error.name !== "AbortError") view.failed(error.message);
+    // The run goes on without this page, so a lost connection is worth picking up again. The server
+    // replays everything from the start.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await follow();
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        if (!(error instanceof Offline) || attempt === 5) return view.failed(error.message);
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+        if (controller.signal.aborted) return;
+      }
     }
   })();
   return () => {

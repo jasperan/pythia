@@ -152,7 +152,9 @@ def doctor(config: ConfigOption = "pythia.yaml", backend: BackendOption = "") ->
 @app.command()
 def ask(
     text: Annotated[str, typer.Argument(help="Your question (reads stdin if omitted)")] = "",
-    deep: Annotated[bool, typer.Option("--deep", help="Read the top pages in full")] = False,
+    quick: Annotated[
+        bool, typer.Option("--quick", help="Answer from search snippets, without reading pages")
+    ] = False,
     fresh: Annotated[bool, typer.Option("--fresh", help="Ignore what Pythia remembers")] = False,
     config: ConfigOption = "pythia.yaml",
     model: ModelOption = "",
@@ -163,7 +165,7 @@ def ask(
 
     question = _text_or_stdin(text, "question")
     cfg, _ = _load_config(config, backend=backend, model=model)
-    raise typer.Exit(0 if asyncio.run(run_ask(cfg, question, deep=deep, fresh=fresh)) else 1)
+    raise typer.Exit(0 if asyncio.run(run_ask(cfg, question, deep=not quick, fresh=fresh)) else 1)
 
 
 @app.command("search")

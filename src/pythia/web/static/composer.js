@@ -63,5 +63,4 @@ export function modelPicker(settings) {
   return wrapper;
 }
 
-export const askLink = (question, { deep } = {}) =>
-  `#/ask?q=${encodeURIComponent(question)}${deep ? "&deep=1" : ""}`;
+export const askLink = (question) => `#/ask?q=${encodeURIComponent(question)}`;

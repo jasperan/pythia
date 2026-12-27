@@ -72,7 +72,7 @@ document.body.append(
 let leave = null;
 
 async function navigate() {
-  const [path, search = ""] = decodeURI(location.hash.slice(1) || "/").split(/\?(.*)/s);
+  const [path, search = ""] = (location.hash.slice(1) || "/").split(/\?(.*)/s);
   leave?.();
   leave = null;
   for (const { active, node } of links) {
@@ -86,7 +86,7 @@ async function navigate() {
     scrollTo(0, 0);
     const page = h("div", { class: "page" });
     main.replaceChildren(page);
-    leave = view(page, { params: match.slice(1), query: new URLSearchParams(search) });
+    leave = view(page, { params: match.slice(1).map(decodeURIComponent), query: new URLSearchParams(search) });
     return;
   }
   main.replaceChildren(h("div", { class: "page" }, h("h1", "There is no page here"), h("a", { href: "#/" }, "Ask a question")));
@@ -99,20 +99,25 @@ const SERVICES = [
 ];
 
 export async function checkHealth() {
-  let health = {};
+  let health;
+  status.hidden = false;
   try {
     health = await get("/health");
-  } catch {
-    // Every service shows as down, which from here is the truth.
+  } catch (error) {
+    status.className = "health down";
+    put(status, h("span", { class: "dot" }), "Pythia is not running");
+    put(statusDetail, h("p", error.message));
+    return;
   }
   const down = SERVICES.filter(([key]) => !health[key]);
-  status.hidden = false;
   status.className = down.length ? "health down" : "health";
-  put(status,
+  put(
+    status,
     h("span", { class: "dot" }),
-    down.length ? `${down.map((d) => d[1]).join(" and ")} down` : health.model,
+    down.length ? down.length === 1 ? `${down[0][1]} is down` : `${down.length} services are down` : health.model,
   );
-  put(statusDetail,
+  put(
+    statusDetail,
     h(
       "dl",
       SERVICES.map(([key, name, detail, problem]) => [

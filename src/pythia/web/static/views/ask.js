@@ -3,7 +3,7 @@
 import { stream } from "../api.js";
 import { checkHealth, settings } from "../app.js";
 import { askLink, questionField } from "../composer.js";
-import { ago, button, count, duration, h, icon, put } from "../dom.js";
+import { ago, button, count, duration, h, host, icon, put } from "../dom.js";
 import { CitedText } from "../scholia.js";
 import { startResearch } from "./research.js";
 
@@ -23,7 +23,7 @@ export function askView(page, { query }) {
   const dock = h("div", { class: "dock" }, follow.element);
   page.append(thread, dock);
 
-  const add = (text, options = {}) => {
+  const add = (text) => {
     turns.at(-1)?.abort();
     const history = turns
       .filter((t) => t.text.text)
@@ -32,7 +32,7 @@ export function askView(page, { query }) {
         { role: "assistant", content: t.text.text.slice(0, 20000) },
       ])
       .slice(-10);
-    const turn = new Turn(text, { history, onask: (next) => add(next), ...options });
+    const turn = new Turn(text, { history, onask: add });
     turns.push(turn);
     thread.append(turn.element);
     if (turns.length > 1) turn.element.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -40,15 +40,14 @@ export function askView(page, { query }) {
   };
 
   document.title = `${question} · Pythia`;
-  add(question, { deep: query.has("deep") });
+  add(question);
   return () => turns.forEach((t) => t.abort());
 }
 
 class Turn {
-  constructor(question, { history = [], deep = false, onask }) {
+  constructor(question, { history, onask }) {
     this.question = question;
     this.history = history;
-    this.deep = deep;
     this.onask = onask;
     this.text = new CitedText();
     this.state = h("p", { class: "state", role: "status" });
@@ -99,7 +98,7 @@ class Turn {
         signal: this.controller.signal,
         body: {
           query: this.question,
-          deep: this.deep,
+          deep: true,
           fresh,
           ...(settings.model && { model: settings.model }),
           ...(this.history.length && { conversation_history: this.history }),
@@ -117,9 +116,9 @@ class Turn {
     if (type === "status") {
       if (data.rewritten) {
         this.standalone = data.rewritten;
-        this.notice.append(h("p", { class: "notice" }, "Searching for “", data.rewritten, "”"));
+        this.notice.append(h("p", { class: "notice" }, "Understood as “", data.rewritten, "”"));
       }
-      this.#working(describe(data.message, this.text.sources.size) ?? this.message);
+      this.#working(describe(data.message, [...this.text.sources.values()]) ?? this.message);
     } else if (type === "cache" && data.state === "hit") this.memory = data;
     else if (type === "cache") {
       this.notice.append(
@@ -133,7 +132,7 @@ class Turn {
             h("a", { href: askLink(data.query) }, data.query),
             "”, but ",
             data.reason,
-            ". Asking the web instead.",
+            ", so this answer is from the web.",
           ),
         ),
       );
@@ -241,11 +240,13 @@ class Turn {
   }
 }
 
-function describe(message, found) {
+function describe(message, sources) {
   if (/^Searching web|^Searching\.|^Found/.test(message)) return "Searching the web";
-  if (/^Scraping/.test(message)) return "Reading the top pages";
-  if (/^Scraped/.test(message)) return message.replace("Scraped", "Read");
-  if (/^Synthesizing/.test(message)) return `Writing from ${count(found, "result")}`;
+  if (/^Scraping/.test(message)) {
+    const hosts = [...new Set(sources.slice(0, 4).map((s) => host(s.url)))];
+    return `Reading ${hosts.join(", ")}`;
+  }
+  if (/^Synthesizing/.test(message)) return `Writing from ${count(sources.length, "result")}`;
   if (/^Reading the conversation/.test(message)) return "Reading the conversation";
   return null;
 }

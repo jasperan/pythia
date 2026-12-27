@@ -27,7 +27,7 @@ from pythia.server.grounding import verify_grounding
 from pythia.server.llm_client import create_llm_client
 from pythia.server.memory_map import layout
 from pythia.server.oracle_cache import OracleCache
-from pythia.server.research import ResearchAgent, public_source
+from pythia.server.research import ResearchAgent, ResearchFailed, public_source
 from pythia.server.runs import RunRegistry
 from pythia.server.searxng import SearxngClient
 from pythia.server.search import SearchOrchestrator
@@ -96,6 +96,8 @@ async def _as_sse(events: AsyncIterator) -> AsyncIterator[dict]:
     try:
         async for event in events:
             yield {"event": event.event_type.value, "data": json.dumps(event.data)}
+    except ResearchFailed as exc:
+        yield {"event": "done", "data": json.dumps({"error": str(exc)})}
     except Exception as exc:
         logger.exception("Stream failed")
         error = str(exc) or type(exc).__name__

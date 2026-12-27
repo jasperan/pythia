@@ -1,5 +1,8 @@
 """Tests for FastAPI application endpoints."""
 
+import re
+
+import oracledb
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 
@@ -181,3 +184,29 @@ def test_cors_headers(client):
         },
     )
     assert "access-control-allow-origin" in resp.headers
+
+
+def test_web_page_can_load_nothing_from_elsewhere(client):
+    page = client.get("/")
+    assert page.headers["content-type"].startswith("text/html")
+    policy = page.headers["content-security-policy"]
+    assert "default-src 'none'" in policy
+    assert "http" not in policy and "unsafe" not in policy
+    # What the page refers to exists, and a browser asks again after an upgrade
+    for path in re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text):
+        asset = client.get(path)
+        assert asset.status_code == 200, path
+        assert asset.headers["cache-control"] == "no-cache"
+
+
+def test_unknown_host_names_are_refused(client):
+    assert client.get("/health", headers={"host": "attacker.example"}).status_code == 400
+
+
+def test_oracle_errors_are_a_503_with_a_reason(app, client):
+    app.state.mock_cache.get_stats = AsyncMock(
+        side_effect=oracledb.OperationalError("listener down")
+    )
+    response = client.get("/stats")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Oracle is not reachable right now."}

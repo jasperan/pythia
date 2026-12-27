@@ -1,6 +1,7 @@
 use_default_settings: true
 
 server:
+  # Replaced by SEARXNG_SECRET, which docker-compose.yml passes in
   secret_key: "pythia-searxng-secret-change-me"
   bind_address: "0.0.0.0"
 
@@ -8,14 +9,19 @@ search:
   formats:
     - html
     - json
+  # How long an engine rests after refusing a request, in seconds. The defaults go up to a day,
+  # which is made for public instances with many users.
+  suspended_times:
+    SearxEngineAccessDenied: 1800
+    SearxEngineCaptcha: 1800
+    SearxEngineTooManyRequests: 600
 
+# Several independent indexes, because one address gets refused by each of them now and then.
+# Brave, DuckDuckGo, Startpage, Google and Wikipedia are on by default. These are not.
 engines:
-  - name: google
-    engine: google
-    shortcut: g
   - name: bing
-    engine: bing
-    shortcut: b
-  - name: duckduckgo
-    engine: duckduckgo
-    shortcut: ddg
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: mwmbl
+    disabled: false

@@ -12,8 +12,20 @@ async function check(response) {
   throw new Error(detail);
 }
 
-export const get = async (path) => (await check(await fetch(path))).json();
-export const remove = async (path) => (await check(await fetch(path, { method: "DELETE" }))).json();
+/** Nothing answered, or the connection broke off. */
+export class Offline extends Error {}
+
+/** ``fetch``, saying what is wrong when nothing answers. */
+async function request(path, options) {
+  try {
+    return await fetch(path, options);
+  } catch (error) {
+    throw error.name === "AbortError" ? error : new Offline("Pythia is not answering. Is the server still running?");
+  }
+}
+
+export const get = async (path) => (await check(await request(path))).json();
+export const remove = async (path) => (await check(await request(path, { method: "DELETE" }))).json();
 
 /** Split a byte stream into server-sent events. Exported for tests. */
 export async function* readEvents(chunks) {
@@ -45,6 +57,8 @@ async function* bytes(body) {
       if (done) return;
       yield value;
     }
+  } catch (error) {
+    throw error.name === "AbortError" ? error : new Offline("The connection to Pythia was lost.");
   } finally {
     reader.cancel().catch(() => {});
   }
@@ -52,7 +66,7 @@ async function* bytes(body) {
 
 /** POST a body, or GET without one, and return `{events, runId}`. */
 export async function stream(path, { body, signal } = {}) {
-  const response = await fetch(path, {
+  const response = await request(path, {
     signal,
     ...(body && {
       method: "POST",

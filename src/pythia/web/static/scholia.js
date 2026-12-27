@@ -191,7 +191,10 @@ export class CitedText {
    * again further down, where its note has scrolled away, gets a short one there.
    */
   #place() {
-    if (getComputedStyle(this.margin).position !== "absolute") return;
+    if (getComputedStyle(this.margin).position !== "absolute") {
+      this.element.parentElement?.style.removeProperty("min-height");
+      return;
+    }
     const top = this.prose.getBoundingClientRect().top;
     const cites = [...this.prose.querySelectorAll(".cite")].map((cite) => ({
       index: Number(cite.dataset.source),
@@ -213,7 +216,12 @@ export class CitedText {
       used.add(key);
     }
     for (const [key, note] of this.notes) if (!used.has(key)) this.#dropNote(key, note);
-    this.element.style.setProperty("--margin-height", `${free}px`);
+    // Keep room for notes that reach below the text, without pushing down what follows it.
+    const parent = this.element.parentElement;
+    if (parent) {
+      const offset = this.element.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+      parent.style.minHeight = `${Math.round(offset + free)}px`;
+    }
   }
 
   #point(target) {

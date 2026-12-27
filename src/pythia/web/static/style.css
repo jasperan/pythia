@@ -555,7 +555,8 @@ textarea::placeholder {
   color: var(--ink);
 }
 .notice.memory .dot {
-  align-self: baseline;
+  align-self: flex-start;
+  margin-top: 0.5rem;
 }
 .problem {
   max-width: var(--measure);
@@ -583,7 +584,6 @@ textarea::placeholder {
 .cited {
   position: relative;
   margin-top: 2rem;
-  min-height: var(--margin-height, 0);
 }
 .prose {
   max-width: var(--measure);

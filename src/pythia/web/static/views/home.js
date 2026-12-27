@@ -7,13 +7,8 @@ import { startResearch } from "./research.js";
 const MODES = {
   answer: {
     label: "Answer",
-    hint: "One search, one cited answer, in seconds",
+    hint: "Searches, reads the top pages and answers in seconds",
     placeholder: "Ask a question",
-  },
-  read: {
-    label: "Read first",
-    hint: "Reads the top pages in full before answering",
-    placeholder: "Ask something worth reading for",
   },
   research: {
     label: "Research",
@@ -24,7 +19,7 @@ const MODES = {
 
 const EXAMPLES = [
   ["answer", "Why did the Bronze Age collapse?"],
-  ["read", "What changed in Python 3.14?"],
+  ["answer", "What changed in Python 3.14?"],
   ["research", "Tradeoffs between RISC-V and ARM for edge AI"],
 ];
 
@@ -35,7 +30,7 @@ export function homeView(page) {
   const problem = h("p", { class: "problem", role: "alert", hidden: true });
   const go = async (question, chosen = mode) => {
     if (chosen !== "research") {
-      location.hash = askLink(question, { deep: chosen === "read" });
+      location.hash = askLink(question);
       return;
     }
     problem.hidden = true;

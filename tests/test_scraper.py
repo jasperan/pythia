@@ -1,6 +1,7 @@
 """Tests for scraper module."""
 
 import socket
+import time
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +12,7 @@ from pythia.scraper import (
     _is_public_http_url,
     _scrape_one_sync,
     scrape_urls,
+    select_passages,
 )
 
 
@@ -188,3 +190,23 @@ def test_scrape_one_sync_falls_back_when_a_redirect_target_is_not_public():
     assert result.success is False
     assert "blocked redirect" in result.error
     assert result.content == "snippet"
+
+
+def test_select_passages_keeps_what_answers_the_question():
+    page = "\n\n".join(
+        [f"Paragraph {i} about gardening and the weather in spring." for i in range(200)]
+        + ["The Antikythera wreck was found by sponge divers in 1901."]
+    )
+    chosen = select_passages(page, "When was the Antikythera wreck found?", 1000)
+    assert "sponge divers in 1901" in chosen
+    assert len(chosen) <= 1000
+
+
+async def test_slow_pages_do_not_hold_up_the_rest(monkeypatch):
+    def scrape(url, snippet):
+        time.sleep(0.5 if "slow" in url else 0)
+        return ScrapedContent(url=url, content="page", success=True)
+
+    monkeypatch.setattr("pythia.scraper._scrape_one_sync", scrape)
+    pages = await scrape_urls([("slow", "snippet"), ("fast", "s")], budget_seconds=0.1)
+    assert [(p.content, p.success) for p in pages] == [("snippet", False), ("page", True)]

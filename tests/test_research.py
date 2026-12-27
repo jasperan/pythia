@@ -7,7 +7,7 @@ import pytest
 from unittest.mock import AsyncMock
 
 from pythia.config import ResearchConfig
-from pythia.server.research import ResearchAgent, ResearchEventType
+from pythia.server.research import ResearchAgent, ResearchEventType, ResearchFailed
 from pythia.server.searxng import SearchResult
 
 
@@ -103,11 +103,16 @@ def _make_agent(
     mock_cache.record_search = AsyncMock()
 
     mock_searxng = AsyncMock()
-    results = search_results or [
-        SearchResult(index=1, title="Result 1", url="https://example.com/1", snippet="Snippet 1"),
-        SearchResult(index=2, title="Result 2", url="https://example.com/2", snippet="Snippet 2"),
-    ]
-    mock_searxng.search = AsyncMock(return_value=results)
+    mock_searxng.unresponsive = []
+
+    async def search(query):
+        slug = query.replace(" ", "-")
+        return search_results or [
+            SearchResult(i, f"Result {i}", f"https://example.com/{slug}/{i}", f"Snippet {i}")
+            for i in (1, 2)
+        ]
+
+    mock_searxng.search = AsyncMock(side_effect=search)
 
     cfg = ResearchConfig(**(config_overrides or {"max_rounds": 1, "deep_scrape": False}))
     workspace_dir = Path(tempfile.mkdtemp(prefix="pythia-research-test-"))
@@ -869,3 +874,16 @@ async def test_evolution_disabled_by_config():
     assert done.data["evolution_changes"] == 0
 
     assert not any("historian" in system.lower() for system in seen_systems)
+
+
+async def test_research_without_anything_to_read_fails_instead_of_writing():
+    agent, _, _, searxng = _make_agent(config_overrides={"deep_scrape": False})
+    searxng.search = AsyncMock(return_value=[])
+    searxng.unresponsive = ["brave (too many requests)"]
+
+    events = []
+    with pytest.raises(ResearchFailed, match="brave"):
+        async for event in agent.research("anything"):
+            events.append(event.event_type)
+    assert events.count(ResearchEventType.ROUND_START) == 1
+    assert ResearchEventType.TOKEN not in events

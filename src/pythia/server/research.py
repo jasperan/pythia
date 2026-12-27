@@ -127,6 +127,10 @@ def _strings(value: object, limit: int) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()][:limit]
 
 
+class ResearchFailed(RuntimeError):
+    """A run that cannot end in a report. The message is for the reader."""
+
+
 class ResearchAgent:
     """Autonomous deep research agent with verification and provenance tracking."""
 
@@ -495,9 +499,17 @@ class ResearchAgent:
     ) -> AsyncIterator[ResearchEvent]:
         """Run rounds of searching until the model sees no gaps or the round limit is reached."""
         for round_num in range(1, run.max_rounds + 1):
+            sources_before = len(run.sources)
             async for event in self._round(run, questions, run.max_rounds):
                 yield event
-            if round_num == run.max_rounds:
+            found_nothing = len(run.sources) == sources_before
+            if found_nothing and round_num == 1:
+                refusing = ", ".join(self.searxng.unresponsive)
+                raise ResearchFailed(
+                    "The searches found nothing new to read."
+                    + (f" Refusing or not responding: {refusing}." if refusing else "")
+                )
+            if found_nothing or round_num == run.max_rounds:
                 return
 
             yield _status(f"Analyzing research completeness (round {round_num})...")

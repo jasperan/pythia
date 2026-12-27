@@ -21,7 +21,10 @@ from pythia.scraper import scrape_urls, select_passages
 
 logger = logging.getLogger(__name__)
 
-_CHARS_PER_PAGE = 6000
+_CHARS_PER_PAGE = 5000
+_PAGES_READ = 4
+# One slow site should not hold up the answer.
+_READING_SECONDS = 5.0
 
 # Signals that a query is time-sensitive: the user wants current information, so
 # a stale cached answer is worse than paying the cost of a fresh web search.
@@ -242,8 +245,13 @@ class SearchOrchestrator:
             # Without sources there is nothing to cite, and an answer from the model's own memory
             # would look exactly like a sourced one.
             silent = getattr(self.searxng, "unresponsive", None)
-            detail = f" Engines that did not respond: {', '.join(silent)}." if silent else ""
-            for event in failed("No results", f"The web search returned nothing.{detail}"):
+            detail = (
+                f" Refusing or not responding: {', '.join(silent)}. This usually passes within half "
+                "an hour."
+                if silent
+                else ""
+            )
+            for event in failed("No results", f"No search engine found anything.{detail}"):
                 yield event
             return
 
@@ -257,9 +265,15 @@ class SearchOrchestrator:
         scraped_content: dict[str, str] = {}
         if deep:
             yield SearchEvent(EventType.STATUS, {"message": "Scraping pages for full content..."})
-            scraped = await scrape_urls([(r.url, r.snippet) for r in results[:3]])
+            scraped = await scrape_urls(
+                [(r.url, r.snippet) for r in results[:_PAGES_READ]],
+                max_concurrent=_PAGES_READ,
+                budget_seconds=_READING_SECONDS,
+            )
             scraped_content = {
-                s.url: select_passages(s.content, query, _CHARS_PER_PAGE) for s in scraped
+                s.url: select_passages(s.content, query, _CHARS_PER_PAGE)
+                for s in scraped
+                if s.success
             }
             success_count = sum(1 for s in scraped if s.success)
             yield SearchEvent(
@@ -290,17 +304,23 @@ class SearchOrchestrator:
         grounding = verify_grounding(answer, sources, evidence)
         yield SearchEvent(EventType.GROUNDING, grounding.to_event())
 
-        entry_id = await self._remember(
-            query=query,
-            answer=answer,
-            # Kept so that a replayed answer is checked against the same text as the original
-            sources=[
-                {**s, "evidence": scraped_content[s["url"]]} if s["url"] in scraped_content else s
-                for s in sources
-            ],
-            model_used=model,
-            query_embedding=looked_up.embedding,
-        )
+        # An answer that cites nothing is mostly the model saying it found nothing. Next time may
+        # turn up more.
+        entry_id = ""
+        if grounding.total_claims:
+            entry_id = await self._remember(
+                query=query,
+                answer=answer,
+                # Kept so that a replayed answer is checked against the same text as the original
+                sources=[
+                    {**s, "evidence": scraped_content[s["url"]]}
+                    if s["url"] in scraped_content
+                    else s
+                    for s in sources
+                ],
+                model_used=model,
+                query_embedding=looked_up.embedding,
+            )
         await self._record(query, cache_hit=False, elapsed_ms=took_ms, model=model)
 
         # Before DONE, because clients stop reading there

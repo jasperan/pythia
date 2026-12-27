@@ -107,7 +107,7 @@ async def test_search_stale_cache_hit_bypasses_and_researches():
     mock_ollama.generate_suggestions = AsyncMock(return_value=[])
 
     async def fake_stream(system, user, model=None):
-        yield "Fresh "
+        yield "Fresh news is here [1]."
 
     mock_ollama.generate_stream = fake_stream
 

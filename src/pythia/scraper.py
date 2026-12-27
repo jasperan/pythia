@@ -147,8 +147,12 @@ def _is_public_http_url(url: str) -> bool:
 async def scrape_urls(
     urls_snippets: list[tuple[str, str]],
     max_concurrent: int = 3,
+    budget_seconds: float | None = None,
 ) -> list[ScrapedContent]:
-    """Scrape multiple URLs concurrently, falling back to snippets on scrape failure."""
+    """Scrape multiple URLs concurrently, falling back to snippets on scrape failure.
+
+    Pages that have not arrived within ``budget_seconds`` count as failed.
+    """
     loop = asyncio.get_running_loop()
     sem = asyncio.Semaphore(max_concurrent)
 
@@ -156,5 +160,13 @@ async def scrape_urls(
         async with sem:
             return await loop.run_in_executor(None, _scrape_one_sync, url, snippet)
 
-    tasks = [_scrape_with_sem(url, snippet) for url, snippet in urls_snippets]
-    return list(await asyncio.gather(*tasks))
+    if not urls_snippets:
+        return []
+    tasks = [asyncio.create_task(_scrape_with_sem(*pair)) for pair in urls_snippets]
+    _, late = await asyncio.wait(tasks, timeout=budget_seconds)
+    for task in late:
+        task.cancel()
+    return [
+        ScrapedContent(url=url, content=snippet, success=False) if task in late else task.result()
+        for task, (url, snippet) in zip(tasks, urls_snippets, strict=True)
+    ]

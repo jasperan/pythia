@@ -230,24 +230,66 @@ async def test_searxng_health_failure():
         assert await client.health() is False
 
 
-@pytest.mark.asyncio
-async def test_searxng_drops_unrelated_results_unless_too_few_would_remain():
-    def rate(_query, texts):
-        return [0.9 if "tomato" in text else 0.1 for text in texts]
+def _searxng(answers, similarity=None, **options):
+    """A client whose engine knows the given titles per query, and the queries it was sent."""
+    client = SearxngClient(base_url="http://x", similarity=similarity, **options)
+    asked = []
 
-    async def titles(names):
-        client = SearxngClient(base_url="http://x", similarity=rate)
+    async def get(_url, params):
+        asked.append(params["q"])
+        titles = answers.get(params["q"], [])
         response = MagicMock()
         response.json.return_value = {
-            "results": [{"title": t, "url": f"https://e.com/{i}"} for i, t in enumerate(names)]
+            "results": [{"title": t, "url": f"https://docs/{t}"} for t in titles]
         }
-        client._client = AsyncMock(is_closed=False)
-        client._client.get = AsyncMock(return_value=response)
-        return [(r.index, r.title) for r in await client.search("pruning tomatoes")]
+        return response
 
-    assert await titles(["tomato a", "cisco", "tomato b", "tomato c"]) == [
+    client._client = AsyncMock(is_closed=False)
+    client._client.get = get
+    return client, asked
+
+
+async def test_searxng_drops_unrelated_results():
+    client, _ = _searxng(
+        {"pruning tomatoes": ["tomato a", "cisco", "tomato b", "tomato c"]},
+        similarity=lambda _, texts: [0.9 if "tomato" in t else 0.1 for t in texts],
+    )
+    results = await client.search("pruning tomatoes")
+    assert [(r.index, r.title) for r in results] == [
         (1, "tomato a"),
         (2, "tomato b"),
         (3, "tomato c"),
     ]
-    assert len(await titles(["tomato a", "cisco", "huawei", "ni"])) == 4
+
+
+async def test_searxng_asks_again_with_key_words_when_little_is_relevant():
+    client, asked = _searxng(
+        {
+            "How does Rust prevent data races?": ["does: definition", "Rust and races"],
+            "Rust prevent data races": ["Rust and races", "Ownership in Rust"],
+        },
+        similarity=lambda _, texts: [0.9 if "Rust" in t else 0.1 for t in texts],
+    )
+    results = await client.search("How does Rust prevent data races?")
+    assert [(r.index, r.title) for r in results] == [
+        (1, "Rust and races"),
+        (2, "Ownership in Rust"),
+    ]
+    assert len(asked) == 2
+
+
+async def test_searxng_drops_other_versions_and_scripts_of_a_page():
+    titles = [
+        "What's New In Python 3.12 — Python 3.12.16 documentation",
+        "What's New In Python 3.12 — Python 3.13.7 documentation",
+        "Python 3.12 有什么新变化 — Python 3.12.10 文档",
+        "Python 3.12 is out",
+    ]
+    client, _ = _searxng({"python 3.12 news": titles, "新变化": titles})
+    assert [r.title for r in await client.search("python 3.12 news")] == [titles[0], titles[3]]
+    assert [r.title for r in await client.search("新变化")] == [titles[0], titles[2], titles[3]]
+
+
+async def test_searxng_returns_no_more_than_asked_for():
+    client, _ = _searxng({"q": ["a", "b", "c", "d"]}, max_results=3)
+    assert [r.title for r in await client.search("q")] == ["a", "b", "c"]
