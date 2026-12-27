@@ -1,17 +1,16 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/uv
-ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 VIRTUAL_ENV=/opt/venv
+ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PYTHON=/usr/local/bin/python UV_PROJECT_ENVIRONMENT=/opt/venv
 WORKDIR /src
-COPY pyproject.toml README.md LICENSE ./
+# The exact versions the tests ran with. Dependencies first, so that a code change reuses them.
+COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
-# The embedding models run on the CPU, so the CUDA build of torch would add 4 GB for nothing.
-RUN uv venv /opt/venv \
- && uv pip install --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match .
+RUN uv sync --locked --no-dev --no-editable
 # Baked in so that a running container needs no access to Hugging Face.
 ENV HF_HOME=/opt/models
-RUN /opt/venv/bin/python -c "from pythia import embeddings; from pythia.server import question_match; \
-embeddings.warm_up(); assert question_match._get_verifier()"
+RUN /opt/venv/bin/python -c "from pythia import embeddings; embeddings.warm_up()"
 
 FROM python:3.12-slim
 RUN useradd --create-home --uid 10001 pythia

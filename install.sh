@@ -22,6 +22,11 @@ if [ ! -f .env ]; then
   say "Wrote .env with new secrets."
 fi
 
+if [ -n "${PYTHIA_OLLAMA_MODEL:-}" ] && ! grep -q '^PYTHIA_OLLAMA_MODEL=' .env; then
+  # Kept, so that a later `docker compose up` uses the same model
+  printf 'PYTHIA_OLLAMA_MODEL=%s\n' "$PYTHIA_OLLAMA_MODEL" >> .env
+fi
+
 if [ "${1:-}" = "--dev" ]; then
   command -v uv >/dev/null || die "--dev uses uv: https://docs.astral.sh/uv/getting-started/installation/"
   docker compose up -d --wait

@@ -6,7 +6,7 @@
 
 services:
   oracle:
-    image: container-registry.oracle.com/database/free:latest-lite
+    image: container-registry.oracle.com/database/free:23.26.0.0-lite
     container_name: pythia-oracle
     ports:
       - "127.0.0.1:1523:1521"
@@ -24,7 +24,7 @@ services:
       start_period: 30s
 
   searxng:
-    image: searxng/searxng:latest
+    image: searxng/searxng:2026.12.26-34c191342
     container_name: pythia-searxng
     ports:
       - "127.0.0.1:8889:8080"
@@ -60,7 +60,7 @@ services:
   pythia:
     profiles: [app]
     build: .
-    image: pythia:local
+    image: ${PYTHIA_IMAGE:-pythia:local}
     ports:
       - "127.0.0.1:8900:8900"
     environment:
