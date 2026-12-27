@@ -54,3 +54,6 @@ oci-genai/__pycache__/
 
 # Go terminal UI build output
 gotui/pythia-tui
+
+# Log written by pythia autoresearch
+.autoresearch/
