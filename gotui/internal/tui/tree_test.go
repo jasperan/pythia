@@ -292,3 +292,27 @@ func TestFormatDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalReportReplacesDrafts(t *testing.T) {
+	var state ResearchState
+	state.Reset("q")
+	for _, e := range []api.Event{
+		{Type: "draft_start", Data: json.RawMessage(`{"attempt":1}`)},
+		{Type: "token", Data: json.RawMessage(`{"content":"rejected"}`)},
+		{Type: "draft_start", Data: json.RawMessage(`{"attempt":2}`)},
+		{Type: "token", Data: json.RawMessage(`{"content":"second"}`)},
+	} {
+		if err := state.ApplyEvent(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := state.AnswerText(); got != "second" {
+		t.Fatalf("answer after a new draft = %q", got)
+	}
+	if err := state.ApplyEvent(api.Event{Type: "report", Data: json.RawMessage(`{"content":"final"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := state.AnswerText(); got != "final" {
+		t.Fatalf("answer after the report = %q", got)
+	}
+}
