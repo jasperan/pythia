@@ -51,4 +51,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t pythia:ci .
+      - name: Research can write to its volume
+        run: docker run --rm -v data:/home/pythia/.pythia pythia:ci mkdir /home/pythia/.pythia/research
       - run: PYTHIA_ORACLE_PASSWORD=x PYTHIA_SEARXNG_SECRET=x docker compose --profile app config -q

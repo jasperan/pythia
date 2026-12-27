@@ -312,3 +312,11 @@ async def test_a_model_stuck_in_a_loop_gets_a_second_try():
     client._get_client = lambda: AsyncMock(post=post)
     assert await client.generate("sys", "user", json_mode=True) == "{}"
     assert post.call_args.kwargs["json"]["options"]["temperature"] > 0
+
+
+async def test_warming_up_reports_a_missing_model():
+    client = OllamaClient(base_url="http://localhost:11434", model="absent")
+    missing = httpx.Response(404, json={"error": "model not found"})
+    client._get_client = lambda: AsyncMock(post=AsyncMock(return_value=missing))
+    with pytest.raises(RuntimeError, match="ollama pull absent"):
+        await client.warm_up()

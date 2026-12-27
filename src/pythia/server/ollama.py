@@ -233,7 +233,7 @@ class OllamaClient:
         payload = self._payload("", "", None, stream=False) | {"messages": []}
         with _explained(self.base_url):
             resp = await self._get_client().post(f"{self.base_url}/api/chat", json=payload)
-        self._check(resp, None)
+        await self._check(resp, None)
 
     async def list_models(self) -> list[str]:
         """Names of the models Ollama has pulled."""

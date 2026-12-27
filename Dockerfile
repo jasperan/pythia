@@ -13,7 +13,8 @@ ENV HF_HOME=/opt/models
 RUN /opt/venv/bin/python -c "from pythia import embeddings; embeddings.warm_up()"
 
 FROM python:3.12-slim
-RUN useradd --create-home --uid 10001 pythia
+# The folder has to exist with the right owner, or Docker creates the volume for root.
+RUN useradd --create-home --uid 10001 pythia && install -d -o pythia -g pythia /home/pythia/.pythia
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build --chown=pythia /opt/models /opt/models
 ENV PATH=/opt/venv/bin:$PATH HF_HOME=/opt/models HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
