@@ -110,19 +110,10 @@ async def _check_oracle(cfg: PythiaConfig) -> str:
 
 async def _check_models(_: PythiaConfig) -> str:
     from pythia.embeddings import DIMENSIONS, MODEL_NAME, generate_embedding_list
-    from pythia.server import question_match
 
     started = time.monotonic()
     generate_embedding_list("ready")
-    if question_match._get_verifier() is None:
-        raise Problem(
-            f"{question_match.VERIFIER_MODEL} could not be loaded",
-            "It is downloaded once from Hugging Face; check the connection. Until then only "
-            "near-identical questions are answered from memory.",
-        )
-    return f"{MODEL_NAME} ({DIMENSIONS} dimensions) and verifier loaded in " + (
-        f"{time.monotonic() - started:.1f} s"
-    )
+    return f"{MODEL_NAME} ({DIMENSIONS} dimensions) loaded in {time.monotonic() - started:.1f} s"
 
 
 _CHECKS: list[tuple[str, Callable[[PythiaConfig], Awaitable[str]], bool]] = [
@@ -130,7 +121,7 @@ _CHECKS: list[tuple[str, Callable[[PythiaConfig], Awaitable[str]], bool]] = [
     ("Language model", _check_llm, True),
     ("Web search", _check_searxng, True),
     ("Memory", _check_oracle, False),
-    ("Local models", _check_models, False),
+    ("Embedding model", _check_models, False),
 ]
 
 

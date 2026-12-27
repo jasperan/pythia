@@ -57,45 +57,37 @@ def _cached_entry(created_at: datetime | None = None) -> CacheEntry:
     )
 
 
-def test_stale_entry_old_and_time_sensitive():
+@pytest.mark.parametrize(
+    ("query", "age", "wanted_model", "objection"),
+    [
+        ("latest AI news", timedelta(hours=1), None, ""),
+        ("latest AI news", timedelta(hours=40), None, "40 hours old"),
+        ("Explain RLHF", timedelta(hours=40), None, ""),
+        ("Who is the prime minister of the UK?", timedelta(days=40), None, "40 days old"),
+        ("Explain RLHF", timedelta(hours=1), "test", ""),
+        ("Explain RLHF", timedelta(hours=1), "other", "test answered it, not other"),
+    ],
+)
+def test_answers_that_are_too_old_or_from_another_model_are_not_reused(
+    query, age, wanted_model, objection
+):
     orch = SearchOrchestrator(
-        ollama=AsyncMock(), cache=AsyncMock(), searxng=AsyncMock(), cache_max_age_hours=24
+        AsyncMock(),
+        AsyncMock(),
+        AsyncMock(),
+        cache_max_age_hours=720,
+        cache_max_age_hours_timely=24,
     )
-    old = _cached_entry(datetime.now(timezone.utc) - timedelta(hours=48))
-    assert orch._is_stale_cache_entry(old, "latest AI news") is True
+    # Oracle returns naive timestamps in UTC
+    created = (datetime.now(timezone.utc) - age).replace(tzinfo=None)
+    found = orch._objection(_cached_entry(created), query, wanted_model)
+    assert objection in found and bool(found) == bool(objection)
 
 
-def test_stale_entry_fresh_and_time_sensitive():
-    orch = SearchOrchestrator(
-        ollama=AsyncMock(), cache=AsyncMock(), searxng=AsyncMock(), cache_max_age_hours=24
-    )
-    fresh = _cached_entry(datetime.now(timezone.utc) - timedelta(hours=1))
-    assert orch._is_stale_cache_entry(fresh, "latest AI news") is False
-
-
-def test_stale_entry_old_but_not_time_sensitive():
-    orch = SearchOrchestrator(
-        ollama=AsyncMock(), cache=AsyncMock(), searxng=AsyncMock(), cache_max_age_hours=24
-    )
-    old = _cached_entry(datetime.now(timezone.utc) - timedelta(days=30))
-    assert orch._is_stale_cache_entry(old, "Explain RLHF") is False
-
-
-def test_stale_disabled_when_max_age_zero():
-    orch = SearchOrchestrator(
-        ollama=AsyncMock(), cache=AsyncMock(), searxng=AsyncMock(), cache_max_age_hours=0
-    )
-    old = _cached_entry(datetime.now(timezone.utc) - timedelta(days=30))
-    assert orch._is_stale_cache_entry(old, "latest AI news") is False
-
-
-def test_stale_handles_naive_created_at():
-    """Oracle returns naive timestamps; treat them as UTC."""
-    orch = SearchOrchestrator(
-        ollama=AsyncMock(), cache=AsyncMock(), searxng=AsyncMock(), cache_max_age_hours=24
-    )
-    old = _cached_entry(datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=3))
-    assert orch._is_stale_cache_entry(old, "latest AI news") is True
+def test_zero_keeps_answers_for_good():
+    orch = SearchOrchestrator(AsyncMock(), AsyncMock(), AsyncMock())
+    old = _cached_entry(datetime.now(timezone.utc) - timedelta(days=3000))
+    assert orch._objection(old, "latest AI news", None) == ""
 
 
 @pytest.mark.asyncio
@@ -142,8 +134,8 @@ async def test_search_stale_cache_hit_bypasses_and_researches():
     done = next(e for e in events if e.event_type == EventType.DONE)
     assert done.data["cache_hit"] is False
 
-    statuses = [e.data.get("message", "") for e in events if e.event_type == EventType.STATUS]
-    assert any("older than" in msg for msg in statuses)
+    near_miss = next(e for e in events if e.event_type == EventType.CACHE)
+    assert near_miss.data["reason"] == "the answer is 10 days old"
 
 
 @pytest.mark.asyncio

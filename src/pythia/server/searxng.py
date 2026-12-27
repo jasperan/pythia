@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 # other questions 0.29 or less. Spanish, German, French, Greek, Japanese, Russian and Chinese
 # questions scored 0.32 or more with results in their language.
 _MIN_RELEVANCE = 0.3
+# The best result for each of those questions scored 0.69 or more. When not even the best one is close,
+# the rest are lucky words.
+_MIN_BEST = 0.5
 _TOP_BONUS = 0.15
 # Engines return up to this many between them.
 _MAX_CANDIDATES = 60
@@ -134,6 +137,8 @@ class SearxngClient:
         except Exception as e:
             logger.warning("Could not rate search results: %s", e)
             return results
+        if max(scores) < _MIN_BEST:
+            return []
         # Mostly by relevance. The engines' order counts for little: it is good at the very top and,
         # with some engines, arbitrary below.
         ranked = sorted(

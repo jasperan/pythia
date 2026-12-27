@@ -19,7 +19,8 @@ oracle:
   password: "pythia"  # pragma: allowlist secret
   cache_similarity_threshold: 0.75  # shortlist only; cache_verify makes the decision
   cache_verify: true
-  cache_max_age_hours: 0  # 0 = unlimited; >0 bypasses stale cache for time-sensitive queries
+  cache_max_age_hours: 720  # 30 days; 0 = any age
+  cache_max_age_hours_timely: 24  # for questions about prices, releases, this year
 
 research:
   max_rounds: 3

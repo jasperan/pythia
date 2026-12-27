@@ -16,6 +16,7 @@ import oracledb
 
 from pythia.embeddings import generate_embedding as _generate_embedding
 from pythia.paths import schema_file
+from pythia.server.llm_client import LLMClient
 from pythia.server.question_match import compare
 
 logger = logging.getLogger(__name__)
@@ -58,12 +59,31 @@ class CacheEntry:
     id: str = ""
 
 
+_ENTRY_COLUMNS = "id, query, answer, sources, model_used, hit_count, created_at, suggestions"
+
+
+def _entry(row: tuple) -> CacheEntry:
+    """A row of ``_ENTRY_COLUMNS`` followed by the similarity."""
+    return CacheEntry(
+        id=row[0].hex(),
+        query=row[1],
+        answer=row[2],
+        sources=json.loads(row[3]) if row[3] else [],
+        model_used=row[4],
+        hit_count=row[5],
+        created_at=row[6],
+        suggestions=json.loads(row[7]) if row[7] else [],
+        similarity=float(row[8]),
+    )
+
+
 class NearMiss(NamedTuple):
     """The closest stored question, and why its answer was not reused."""
 
     query: str
     similarity: float
     reason: str
+    id: str = ""
 
 
 class CacheLookup(NamedTuple):
@@ -94,12 +114,14 @@ class OracleCache:
         password: str,
         similarity_threshold: float = 0.75,
         verify: bool = True,
+        judge: LLMClient | None = None,
     ):
         self.dsn = dsn
         self.user = user
         self.password = password
         self.similarity_threshold = similarity_threshold
         self.verify = verify
+        self.judge = judge
         self._pool: oracledb.AsyncConnectionPool | None = None
         self._schema_ready = False
         self._schema_lock = asyncio.Lock()
@@ -166,44 +188,53 @@ class OracleCache:
             return CacheLookup(None, "")
 
         query_embedding = await self.generate_embedding(query)
-        sql = """
-            SELECT id, query, answer, sources, model_used, hit_count, created_at, suggestions,
+        sql = f"""
+            SELECT {_ENTRY_COLUMNS},
                    1 - VECTOR_DISTANCE(query_embedding, TO_VECTOR(:1, 384), COSINE) AS similarity
             FROM pythia_cache
             ORDER BY similarity DESC
             FETCH FIRST :2 ROWS ONLY
         """
-        async with self._session() as (conn, cur):
+        async with self._session() as (_, cur):
             await cur.execute(sql, [query_embedding, _CANDIDATES])
-            near_miss = None
-            for row in await cur.fetchall():
-                similarity = float(row[8])
-                if not self._is_cache_hit(similarity):
-                    break
-                if self.verify:
-                    verdict = await asyncio.to_thread(compare, query, row[1], similarity)
-                    if not verdict.same:
-                        near_miss = near_miss or NearMiss(row[1], similarity, verdict.reason)
-                        continue
-                await cur.execute(
-                    "UPDATE pythia_cache SET hit_count = hit_count + 1, "
-                    "last_hit_at = SYS_EXTRACT_UTC(SYSTIMESTAMP) WHERE id = :1",
-                    [row[0]],
-                )
-                await conn.commit()
-                entry = CacheEntry(
-                    id=row[0].hex(),
-                    query=row[1],
-                    answer=row[2],
-                    sources=json.loads(row[3]) if row[3] else [],
-                    model_used=row[4],
-                    hit_count=row[5] + 1,
-                    created_at=row[6],
-                    suggestions=json.loads(row[7]) if row[7] else [],
-                    similarity=similarity,
-                )
-                return CacheLookup(entry, query_embedding)
-            return CacheLookup(None, query_embedding, near_miss)
+            rows = [row for row in await cur.fetchall() if self._is_cache_hit(float(row[8]))]
+
+        near_miss = None
+        for row in rows:
+            entry = _entry(row)
+            if self.verify:
+                verdict = await compare(query, entry.query, self.judge)
+                if not verdict.same:
+                    near_miss = near_miss or NearMiss(
+                        entry.query, entry.similarity, verdict.reason, entry.id
+                    )
+                    continue
+            return CacheLookup(entry, query_embedding)
+        return CacheLookup(None, query_embedding, near_miss)
+
+    async def get_entry(self, entry_id: str) -> CacheEntry | None:
+        """One stored answer by id."""
+        if not self._pool:
+            return None
+        async with self._session() as (_, cur):
+            await cur.execute(
+                f"SELECT {_ENTRY_COLUMNS}, 1 FROM pythia_cache WHERE id = :1",
+                [bytes.fromhex(entry_id)],
+            )
+            row = await cur.fetchone()
+            return _entry(row) if row else None
+
+    async def count_hit(self, entry_id: str) -> None:
+        """Note that an answer was reused."""
+        if not self._pool:
+            return
+        async with self._session() as (conn, cur):
+            await cur.execute(
+                "UPDATE pythia_cache SET hit_count = hit_count + 1, "
+                "last_hit_at = SYS_EXTRACT_UTC(SYSTIMESTAMP) WHERE id = :1",
+                [bytes.fromhex(entry_id)],
+            )
+            await conn.commit()
 
     async def store(
         self,
@@ -348,6 +379,7 @@ class OracleCache:
                        AS similarity
             FROM pythia_findings f
             JOIN pythia_research r ON f.research_id = r.id
+            WHERE DBMS_LOB.GETLENGTH(f.sources) > 2
             ORDER BY similarity DESC
             FETCH FIRST :2 ROWS ONLY
         """
@@ -570,6 +602,7 @@ class OracleCache:
                 UNION ALL
                 SELECT 'finding', f.sub_query, r.slug, f.created_at, f.finding_embedding
                 FROM pythia_findings f JOIN pythia_research r ON r.id = f.research_id
+                WHERE DBMS_LOB.GETLENGTH(f.sources) > 2
             )
             ORDER BY created_at DESC
             FETCH FIRST :1 ROWS ONLY

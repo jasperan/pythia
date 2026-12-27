@@ -22,7 +22,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pythia import __version__, embeddings
 from pythia.config import PythiaConfig
 from pythia.paths import WEB_ROOT, skills_dir
-from pythia.server import question_match
 from pythia.server.grounding import verify_grounding
 from pythia.server.llm_client import LLMClient, create_llm_client
 from pythia.server.memory_map import layout
@@ -63,6 +62,11 @@ class SearchRequest(BaseModel):
     deep: bool = False
     rewrite: bool = False
     fresh: bool = Field(False, description="Skip memory and replace what it holds for the question")
+    reuse: str | None = Field(
+        None,
+        pattern=r"^[0-9a-fA-F]{32}$",
+        description="Id of a stored answer to show, as given by a near_miss event",
+    )
     conversation_history: list[ConversationMessage] | None = Field(None, max_length=20)
 
 
@@ -109,7 +113,6 @@ async def _warm_up(llm: LLMClient) -> None:
     loading = {
         "language model": llm.warm_up(),
         "embedding model": asyncio.to_thread(embeddings.warm_up),
-        "question matcher": asyncio.to_thread(question_match.warm_up),
     }
     for name, outcome in zip(
         loading, await asyncio.gather(*loading.values(), return_exceptions=True), strict=True
@@ -126,6 +129,7 @@ def create_app(config: PythiaConfig) -> FastAPI:
         password=config.oracle.password,
         similarity_threshold=config.oracle.cache_similarity_threshold,
         verify=config.oracle.cache_verify,
+        judge=llm,
     )
     searxng = SearxngClient(
         base_url=config.searxng.base_url,
@@ -161,6 +165,7 @@ def create_app(config: PythiaConfig) -> FastAPI:
         cache=cache,
         searxng=searxng,
         cache_max_age_hours=config.oracle.cache_max_age_hours,
+        cache_max_age_hours_timely=config.oracle.cache_max_age_hours_timely,
     )
 
     @app.exception_handler(oracledb.Error)
@@ -201,6 +206,7 @@ def create_app(config: PythiaConfig) -> FastAPI:
                     rewrite=req.rewrite,
                     conversation_history=history or None,
                     fresh=req.fresh,
+                    reuse=req.reuse,
                 )
             )
         )
@@ -310,6 +316,8 @@ def create_app(config: PythiaConfig) -> FastAPI:
             "oracle": oracle_ok,
             "searxng": searxng_ok,
             "llm": llm_ok,
+            # As of the latest search
+            "engines_refusing": searxng.unresponsive,
             "cache_size": await cache.get_cache_size() if oracle_ok else 0,
             "backend": config.backend,
             "model": config.model,

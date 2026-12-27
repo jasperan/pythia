@@ -5,34 +5,28 @@ have the same answer, and those come apart exactly where it hurts: "What is new 
 "What is new in Python 3.13?" embed almost identically. Vector search therefore only shortlists
 candidates, and each one has to pass two checks here:
 
-1. Deterministic rules for what embeddings are known to blur: numbers, negation, opposites and
-   swapped direction ("Celsius to Fahrenheit" against "Fahrenheit to Celsius").
-2. A small cross-encoder that reads both questions together and was trained to spot duplicates.
+1. Deterministic rules for numbers, negation, opposites and swapped direction ("Celsius to
+   Fahrenheit" against "Fahrenheit to Celsius"). They cost nothing and never waver.
+2. The language model, asked what the difference is. It knows that "tall" and "height" are the same
+   thing and that the Roman Republic and the Roman Empire are not. No similarity score does.
 
 ``evals/cache_accuracy.py`` measures the effect of both.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
-import threading
 from dataclasses import dataclass
 
-from pythia.embeddings import quiet_loading
+from pythia.server.llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
 
-VERIFIER_MODEL = "cross-encoder/quora-distilroberta-base"
-# Calibrated on 40k labelled Quora pairs. Among shortlisted pairs, those scoring 0.5 to 0.8 share an
-# answer only two times in three; above 0.95 it is nine in ten or better. A miss costs a few seconds
-# and a wrong answer costs trust, so the bar is high, and higher still when a single word or the word
-# order is all that tells the questions apart. Pure rephrasing only needs the verifier not to object.
-_ACCEPT = 0.95
-_ACCEPT_ONE_WORD_APART = 0.98
-_ACCEPT_SAME_WORDING = 0.5
-# Without the cross-encoder (first run offline, say) only near-verbatim repeats are trusted.
-_UNVERIFIED_SIMILARITY = 0.95
+_JUDGE_SYSTEM = """You decide whether an answer stored for one question can be given to another person who asks a second question.
+Say yes only if a complete, correct answer to the first question fully answers the second one, and nothing in it is about something else. A different person, place, product, period, version, quantity, direction or purpose means no. Different wording of the same thing means yes. If one question is broader or narrower than the other, say no.
+Return JSON: {"difference": "<what differs in meaning, in at most ten words, or none>", "same": true or false}"""
 
 _NUMBER_WORDS = {
     word: str(value)
@@ -81,7 +75,8 @@ _OPPOSITES = [
     )
 ]
 _NEGATING_PREFIXES = ("un", "dis", "non", "in", "de")
-_DIRECTION = re.compile(r"(\w+) (?:to|into|from|than|before|after) (\w+)")
+# In a lookahead, so that "from paris to london" yields "paris to london" as well
+_DIRECTION = re.compile(r"(?=\b(\w+) (?:to|into|from|than|before|after) (\w+))")
 
 
 @dataclass(frozen=True)
@@ -151,63 +146,43 @@ def _content(text: str) -> tuple[list[str], set[str]]:
     return [w for w in singular if w not in _SCAFFOLDING and w not in _QUESTION_WORDS], asked
 
 
-def _required_score(a: str, b: str) -> float:
-    """How sure the verifier has to be, given how two normalized questions differ on the surface."""
+def same_wording(a: str, b: str) -> bool:
+    """Whether two normalized questions use the same words, give or take filler and a moved one."""
     (words_a, asked_a), (words_b, asked_b) = _content(a), _content(b)
     # "python reverse a list" moves one word to the front. "Did A buy B?" against "Did B buy A?"
     # cannot be explained that way.
     moved = (words_a, words_a[1:] + words_a[:1], words_a[-1:] + words_a[:-1])
-    if words_a and words_b in moved and not (asked_a and asked_b and asked_a != asked_b):
-        return _ACCEPT_SAME_WORDING
-    changed = len(set(words_a) - set(words_b)), len(set(words_b) - set(words_a))
-    return _ACCEPT_ONE_WORD_APART if changed in ((0, 0), (1, 1)) else _ACCEPT
+    return bool(words_a) and words_b in moved and not (asked_a and asked_b and asked_a != asked_b)
 
 
-_verifier = None
-_verifier_failed = False
-_lock = threading.Lock()
+async def compare(question: str, stored: str, llm: LLMClient | None) -> Verdict:
+    """Decide whether the answer to ``stored`` also answers ``question``.
 
-
-def _get_verifier():
-    """Load the cross-encoder once. Returns None, once and for all, when it cannot be loaded."""
-    global _verifier, _verifier_failed
-    if _verifier is None and not _verifier_failed:
-        with _lock:
-            if _verifier is None and not _verifier_failed:
-                try:
-                    from sentence_transformers import CrossEncoder
-
-                    quiet_loading()
-                    _verifier = CrossEncoder(VERIFIER_MODEL, device="cpu")
-                except Exception as exc:
-                    _verifier_failed = True
-                    logger.warning(
-                        "Cache verifier %s unavailable (%s); only near-identical questions will "
-                        "be answered from memory",
-                        VERIFIER_MODEL,
-                        exc,
-                    )
-    return _verifier
-
-
-def warm_up() -> None:
-    """Load the verifier ahead of the first question."""
-    _get_verifier()
-
-
-def compare(question: str, cached_question: str, similarity: float) -> Verdict:
-    """Decide whether the answer stored for ``cached_question`` also answers ``question``."""
-    a, b = _normalize(question), _normalize(cached_question)
+    Without a model, only the same wording counts as the same question.
+    """
+    a, b = _normalize(stored), _normalize(question)
     if a == b:
         return Verdict(True)
-    if reason := _rule_conflict(b, a):
-        return Verdict(False, reason)
-    verifier = _get_verifier()
-    if verifier is None:
-        if similarity >= _UNVERIFIED_SIMILARITY:
-            return Verdict(True)
-        return Verdict(False, "it is similar, but could not be verified")
-    score = float(verifier.predict([(question, cached_question)], show_progress_bar=False)[0])
-    if score >= _required_score(a, b):
+    if conflict := _rule_conflict(a, b):
+        return Verdict(False, conflict)
+    if same_wording(a, b):
         return Verdict(True)
-    return Verdict(False, "it asks something different")
+    if llm is None:
+        return Verdict(False, "it is worded differently")
+    try:
+        reply = json.loads(
+            await llm.generate(
+                _JUDGE_SYSTEM,
+                f"First question: {stored}\nSecond question: {question}",
+                json_mode=True,
+            )
+        )
+        if reply["same"] is True:
+            return Verdict(True)
+        return Verdict(False, str(reply.get("difference") or "").strip(" .") or _UNSURE)
+    except Exception as exc:
+        logger.warning("Could not compare questions: %s", exc)
+        return Verdict(False, _UNSURE)
+
+
+_UNSURE = "it may ask something else"

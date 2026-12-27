@@ -60,7 +60,16 @@ async def test_follow_up_is_searched_and_remembered_as_a_standalone_question():
         {"role": "user", "content": "What was Delphi?"},
         {"role": "assistant", "content": "An oracle."},
     ]
+    prompts = []
+    answer = orch.ollama.generate_stream
+
+    def stream(system, user, model=None):
+        prompts.append(user)
+        return answer(system, user, model)
+
+    orch.ollama.generate_stream = stream
     await _run(orch, "and when did it close?", conversation_history=history)
+    assert "ASSISTANT: An oracle." in prompts[0]
     standalone = "When did the oracle of Delphi close?"
     orch.cache.lookup.assert_called_once_with(standalone)
     orch.searxng.search.assert_called_once_with(standalone)
@@ -127,3 +136,16 @@ async def test_a_client_that_leaves_cancels_the_web_search():
 async def _drain(stream):
     async for _ in stream:
         pass
+
+
+async def test_a_stored_answer_can_be_asked_for_by_id():
+    entry = CacheEntry("What was Delphi?", "An oracle [1].", [], "m", id="ab" * 16)
+    orch = _orchestrator()
+    orch.cache.get_entry = AsyncMock(return_value=entry)
+    events, done = await _run(orch, "Delphi?", reuse=entry.id)
+    assert done["cache_hit"] is True
+    orch.cache.lookup.assert_not_called()
+
+    orch.cache.get_entry = AsyncMock(return_value=None)
+    _, done = await _run(orch, "Delphi?", reuse=entry.id)
+    assert done["cache_hit"] is False

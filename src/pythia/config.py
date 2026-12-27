@@ -97,7 +97,10 @@ class OracleConfig(_Section):
     cache_similarity_threshold: float = 0.75
     cache_verify: bool = True
     # 0 = unlimited; >0 bypasses stale cache for time-sensitive queries
-    cache_max_age_hours: float = 0.0
+    # How old a stored answer may be to be reused, 0 for any age. The second limit is for questions
+    # that ask about now: prices, releases, this year.
+    cache_max_age_hours: float = 720.0
+    cache_max_age_hours_timely: float = 24.0
 
 
 class ResearchConfig(_Section):

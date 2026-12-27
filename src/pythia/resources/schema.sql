@@ -78,5 +78,7 @@ SELECT
                       THEN response_time_ms END), 0)     AS median_miss_ms,
     COUNT(DISTINCT TRUNC(created_at))                    AS active_days,
     MAX((SELECT COUNT(*) FROM pythia_cache))             AS answers,
-    MAX((SELECT COUNT(*) FROM pythia_findings))          AS findings
+    -- Searches that found nothing are kept with their session but are not knowledge: '[]'
+    MAX((SELECT COUNT(*) FROM pythia_findings
+         WHERE DBMS_LOB.GETLENGTH(sources) > 2))         AS findings
 FROM pythia_history;

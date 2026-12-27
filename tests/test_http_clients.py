@@ -22,7 +22,7 @@ async def test_ollama_generate_parses_response():
         "message": {"content": "The answer is 42."},
         "done": True,
     }
-    mock_response.raise_for_status = MagicMock()
+    mock_response.is_error = False
 
     with patch("httpx.AsyncClient") as MockClient:
         mock_http = AsyncMock()
@@ -48,7 +48,7 @@ async def test_ollama_generate_json_mode():
 
     mock_response = MagicMock()
     mock_response.json.return_value = {"message": {"content": '{"key": "value"}'}}
-    mock_response.raise_for_status = MagicMock()
+    mock_response.is_error = False
 
     with patch("httpx.AsyncClient") as MockClient:
         mock_http = AsyncMock()
@@ -71,7 +71,7 @@ async def test_ollama_generate_model_override():
 
     mock_response = MagicMock()
     mock_response.json.return_value = {"message": {"content": "ok"}}
-    mock_response.raise_for_status = MagicMock()
+    mock_response.is_error = False
 
     with patch("httpx.AsyncClient") as MockClient:
         mock_http = AsyncMock()
@@ -88,24 +88,12 @@ async def test_ollama_generate_model_override():
 
 
 @pytest.mark.asyncio
-async def test_ollama_generate_http_error():
-    """generate() should raise on HTTP errors."""
+async def test_ollama_generate_says_why_it_was_refused():
     client = OllamaClient(base_url="http://localhost:11434", model="test")
-
-    mock_response = MagicMock()
-    mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
-        "500", request=MagicMock(), response=MagicMock()
-    )
-
-    with patch("httpx.AsyncClient") as MockClient:
-        mock_http = AsyncMock()
-        mock_http.post = AsyncMock(return_value=mock_response)
-        mock_http.__aenter__ = AsyncMock(return_value=mock_http)
-        mock_http.__aexit__ = AsyncMock(return_value=False)
-        MockClient.return_value = mock_http
-
-        with pytest.raises(httpx.HTTPStatusError):
-            await client.generate("sys", "user")
+    refusal = httpx.Response(400, json={"error": "the prompt is too long"})
+    client._get_client = lambda: AsyncMock(post=AsyncMock(return_value=refusal))
+    with pytest.raises(RuntimeError, match="the prompt is too long"):
+        await client.generate("sys", "user")
 
 
 @pytest.mark.asyncio
@@ -314,3 +302,13 @@ async def test_ollama_failures_say_what_to_do():
         client._client.post = AsyncMock(side_effect=failure)
         with pytest.raises(RuntimeError, match=message):
             await client.generate("s", "u")
+
+
+async def test_a_model_stuck_in_a_loop_gets_a_second_try():
+    client = OllamaClient(base_url="http://localhost:11434", model="test")
+    stuck = httpx.Response(400, json={"error": "prediction aborted, token repeat limit reached"})
+    answer = httpx.Response(200, json={"message": {"content": "{}"}})
+    post = AsyncMock(side_effect=[stuck, answer])
+    client._get_client = lambda: AsyncMock(post=post)
+    assert await client.generate("sys", "user", json_mode=True) == "{}"
+    assert post.call_args.kwargs["json"]["options"]["temperature"] > 0

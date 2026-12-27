@@ -45,6 +45,7 @@ def _build_clients(
         password=cfg.oracle.password,
         similarity_threshold=cfg.oracle.cache_similarity_threshold,
         verify=cfg.oracle.cache_verify,
+        judge=ollama,
     )
     searxng = SearxngClient(
         base_url=cfg.searxng.base_url,
@@ -76,6 +77,7 @@ async def run_query(
         cache=cache,
         searxng=searxng,
         cache_max_age_hours=cfg.oracle.cache_max_age_hours,
+        cache_max_age_hours_timely=cfg.oracle.cache_max_age_hours_timely,
     )
 
     try:
@@ -110,6 +112,7 @@ async def run_ask(cfg: PythiaConfig, question: str, *, deep: bool, fresh: bool) 
         cache=cache,
         searxng=searxng,
         cache_max_age_hours=cfg.oracle.cache_max_age_hours,
+        cache_max_age_hours_timely=cfg.oracle.cache_max_age_hours_timely,
     )
     answer, sources, notes, done = "", [], [], {}
     try:

@@ -15,7 +15,7 @@ from enum import StrEnum
 from pythia.server.grounding import cited_indices, verify_grounding
 from pythia.server.llm_client import LLMClient
 from pythia.server.ollama import build_search_prompt
-from pythia.server.oracle_cache import CacheEntry, CacheLookup, OracleCache
+from pythia.server.oracle_cache import CacheEntry, CacheLookup, NearMiss, OracleCache
 from pythia.server.searxng import SearxngClient
 from pythia.scraper import scrape_urls, select_passages
 
@@ -43,9 +43,11 @@ _REWRITE_SYSTEM = (
     "Return ONLY the rewritten query, nothing else. No quotes, no explanation."
 )
 _STANDALONE_SYSTEM = (
-    "You turn a follow-up into a question that makes sense without the conversation. "
-    "Resolve pronouns and references using the conversation. If the follow-up already stands on "
-    "its own, return it unchanged. Return ONLY the question, nothing else. No quotes."
+    "You turn a follow-up into a question for a stranger who has not seen the conversation. "
+    "Replace pronouns and references with what they stand for, and describe names that could mean "
+    'several things: "the Pythia, priestess at Delphi", not "the Pythia". Keep it to one short '
+    "question. If the follow-up already stands on its own, return it unchanged. Return ONLY the "
+    "question, nothing else. No quotes."
 )
 
 
@@ -83,26 +85,34 @@ class SearchOrchestrator:
         cache: OracleCache,
         searxng: SearxngClient,
         cache_max_age_hours: float = 0.0,
+        cache_max_age_hours_timely: float = 0.0,
     ):
         self.ollama = ollama
         self.cache = cache
         self.searxng = searxng
         self.cache_max_age_hours = cache_max_age_hours
+        self.cache_max_age_hours_timely = cache_max_age_hours_timely
 
-    def _is_stale_cache_entry(self, cached: CacheEntry, query: str) -> bool:
-        """True when a cache entry is old enough that a time-sensitive query
-        should re-search the web instead of serving the cached answer."""
-        if self.cache_max_age_hours <= 0:
-            return False
-        if not is_time_sensitive(query):
-            return False
-        if cached.created_at is None:
-            return False
+    def _objection(self, cached: CacheEntry, query: str, wanted_model: str | None) -> str:
+        """Why an answer to the same question should still not be reused, or an empty string."""
+        if wanted_model and wanted_model != cached.model_used:
+            return f"{cached.model_used} answered it, not {wanted_model}"
+        limit = self.cache_max_age_hours
+        if is_time_sensitive(query) and self.cache_max_age_hours_timely > 0:
+            limit = min(limit or float("inf"), self.cache_max_age_hours_timely)
+        if limit <= 0 or cached.created_at is None:
+            return ""
         created = cached.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
-        age = (datetime.now(timezone.utc) - created).total_seconds() / 3600
-        return age > self.cache_max_age_hours
+        hours = (datetime.now(timezone.utc) - created).total_seconds() / 3600
+        if hours <= limit:
+            return ""
+        return (
+            f"the answer is {hours / 24:.0f} days old"
+            if hours >= 48
+            else (f"the answer is {hours:.0f} hours old")
+        )
 
     async def _reword(self, system: str, prompt: str, query: str, model: str | None) -> str:
         try:
@@ -131,6 +141,13 @@ class SearchOrchestrator:
         except Exception as exc:
             logger.warning("Memory lookup failed, answering from the web: %s", exc)
             return CacheLookup(None, "")
+
+    async def _stored(self, entry_id: str) -> CacheEntry | None:
+        try:
+            return await self.cache.get_entry(entry_id)
+        except Exception as exc:
+            logger.warning("Could not load stored answer %s: %s", entry_id, exc)
+            return None
 
     async def _remember(self, **entry) -> str:
         """Store an answer. Losing it is not worth failing a question that was answered."""
@@ -165,10 +182,12 @@ class SearchOrchestrator:
         rewrite: bool = False,
         conversation_history: list[dict] | None = None,
         fresh: bool = False,
+        reuse: str | None = None,
     ) -> AsyncIterator[SearchEvent]:
         """Answer ``query``, from memory when the same question was answered before.
 
-        ``fresh`` skips memory and replaces what was stored for the question.
+        ``fresh`` skips memory and replaces what was stored for the question. ``reuse`` is the id of
+        a stored answer to show whatever its question or age.
         """
         start = time.monotonic()
         model = model_override or self.ollama.model
@@ -203,28 +222,22 @@ class SearchOrchestrator:
         yield SearchEvent(EventType.STATUS, {"message": "Searching..."})
         search_task = asyncio.create_task(self.searxng.search(query))
         try:
-            looked_up = CacheLookup(None, "") if fresh else await self._lookup(query)
-            cached = looked_up.entry
-
-            if cached and not self._is_stale_cache_entry(cached, query):
-                async for event in self._answer_from_memory(query, cached, model, elapsed_ms):
+            if reuse and (chosen := await self._stored(reuse)):
+                async for event in self._answer_from_memory(query, chosen, model, elapsed_ms):
                     yield event
                 return
 
+            looked_up = CacheLookup(None, "") if fresh else await self._lookup(query)
+            cached, near_miss = looked_up.entry, looked_up.near_miss
             if cached:
-                yield SearchEvent(
-                    EventType.STATUS,
-                    {
-                        "message": (
-                            f"Cache entry is older than {self.cache_max_age_hours:g}h; "
-                            "re-searching web for fresh results..."
-                        )
-                    },
-                )
-            elif looked_up.near_miss:
-                yield SearchEvent(
-                    EventType.CACHE, {"state": "near_miss", **looked_up.near_miss._asdict()}
-                )
+                objection = self._objection(cached, query, model_override)
+                if not objection:
+                    async for event in self._answer_from_memory(query, cached, model, elapsed_ms):
+                        yield event
+                    return
+                near_miss = NearMiss(cached.query, cached.similarity, objection, cached.id)
+            if near_miss:
+                yield SearchEvent(EventType.CACHE, {"state": "near_miss", **near_miss._asdict()})
 
             yield SearchEvent(EventType.STATUS, {"message": "Searching web..."})
             try:
@@ -240,15 +253,15 @@ class SearchOrchestrator:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await search_task
 
+        refusing = list(self.searxng.unresponsive)
         yield SearchEvent(EventType.STATUS, {"message": f"Found {len(results)} results"})
         if not results:
             # Without sources there is nothing to cite, and an answer from the model's own memory
             # would look exactly like a sourced one.
-            silent = getattr(self.searxng, "unresponsive", None)
             detail = (
-                f" Refusing or not responding: {', '.join(silent)}. This usually passes within half "
-                "an hour."
-                if silent
+                f" Refusing or not responding: {', '.join(refusing)}. This usually passes within "
+                "half an hour."
+                if refusing
                 else ""
             )
             for event in failed("No results", f"No search engine found anything.{detail}"):
@@ -279,7 +292,7 @@ class SearchOrchestrator:
             yield SearchEvent(
                 EventType.STATUS, {"message": f"Scraped {success_count}/{len(scraped)} pages"}
             )
-        system, user = build_search_prompt(query, results, scraped_content=scraped_content)
+        system, user = build_search_prompt(query, results, scraped_content, conversation_history)
 
         yield SearchEvent(EventType.STATUS, {"message": "Synthesizing answer..."})
         tokens: list[str] = []
@@ -340,6 +353,7 @@ class SearchOrchestrator:
                 "grounding_score": grounding.score,
                 "grounding_label": grounding.label,
                 "model": model,
+                "engines_refusing": refusing,
             },
         )
 
@@ -356,9 +370,13 @@ class SearchOrchestrator:
                 "query": cached.query,
                 "similarity": cached.similarity,
                 "created_at": f"{created}Z" if created else None,
-                "hit_count": cached.hit_count,
+                "hit_count": cached.hit_count + 1,
             },
         )
+        try:
+            await self.cache.count_hit(cached.id)
+        except Exception as exc:
+            logger.warning("Could not count the reuse: %s", exc)
         yield SearchEvent(
             EventType.STATUS, {"message": f"Cache hit ({cached.similarity:.2f} similarity)"}
         )

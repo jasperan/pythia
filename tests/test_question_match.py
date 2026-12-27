@@ -1,29 +1,32 @@
-"""The rules that keep a cached answer from being served for a different question.
+"""What keeps a stored answer from being given to a different question.
 
-Accuracy with the real models is measured by evals/cache_accuracy.py. Here the cross-encoder is
-replaced by a fixed score, so these tests are about the rules and thresholds alone.
+How well a real model judges is measured by evals/cache_accuracy.py.
 """
+
+import json
 
 import pytest
 
-from pythia.server import question_match
+from pythia.server.question_match import compare
 
 
-@pytest.fixture
-def verifier(monkeypatch):
-    class Fixed:
-        score = 0.999
+class Judge:
+    def __init__(self, reply=None):
+        self.reply = reply
+        self.asked = 0
 
-        def predict(self, pairs, **_):
-            return [self.score]
+    async def generate(self, system, user, json_mode=False, model=None):
+        self.asked += 1
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
 
-    fixed = Fixed()
-    monkeypatch.setattr(question_match, "_get_verifier", lambda: fixed)
-    return fixed
+
+YES = json.dumps({"difference": "none", "same": True})
 
 
 @pytest.mark.parametrize(
-    ("cached", "asked", "why"),
+    ("stored", "asked", "why"),
     [
         ("What is new in Python 3.12?", "What is new in Python 3.13?", "3.13"),
         ("Who won the World Cup?", "Who won the 2022 World Cup?", "2022"),
@@ -32,40 +35,42 @@ def verifier(monkeypatch):
         ("How to enable IPv6", "How to disable IPv6", "opposite"),
         ("How to install Node", "How to uninstall Node", "opposite"),
         ("Convert Celsius to Fahrenheit", "Convert Fahrenheit to Celsius", "reversed"),
+        ("train from paris to london", "train from london to paris", "reversed"),
         ("When did World War I end?", "When did World War II end?", "2"),
     ],
 )
-def test_rules_overrule_a_confident_verifier(verifier, cached, asked, why):
-    verdict = question_match.compare(asked, cached, similarity=0.99)
+async def test_rules_decide_before_the_model_is_asked(stored, asked, why):
+    judge = Judge(YES)
+    verdict = await compare(asked, stored, judge)
     assert not verdict.same
     assert why in verdict.reason
+    assert judge.asked == 0
 
 
 @pytest.mark.parametrize(
-    ("cached", "asked"),
+    ("stored", "asked"),
     [
         ("What is RLHF?", "what is rlhf"),
         ("How many people is 1,200,000?", "how many people is 1200000"),
-        ("Why doesn't my DNS resolve?", "why does my DNS not resolve"),
+        ("python reverse a list", "How do I reverse a list in Python?"),
     ],
 )
-def test_the_same_question_matches(verifier, cached, asked):
-    assert question_match.compare(asked, cached, similarity=0.9).same
+async def test_the_same_words_need_no_model(stored, asked):
+    assert (await compare(asked, stored, None)).same
 
 
-def test_the_bar_rises_when_one_word_is_all_that_differs(verifier):
-    verifier.score = 0.96
-    assert question_match.compare("reasons for the fall of Rome", "why did Rome fall", 0.9).same
-    assert not question_match.compare(
-        "side effects of aspirin", "side effects of heparin", 0.9
+async def test_the_model_decides_on_other_words_and_its_reason_is_kept():
+    question = "Why did the Roman Empire fall?", "Why did the Roman Republic fall?"
+    no = Judge(json.dumps({"difference": "Republic versus Empire", "same": False}))
+    verdict = await compare(*question, no)
+    assert (verdict.same, verdict.reason) == (False, "Republic versus Empire")
+    assert (
+        await compare("Explain photosynthesis", "How does photosynthesis work?", Judge(YES))
     ).same
-    verifier.score = 0.6
-    assert question_match.compare(
-        "python reverse a list", "How do I reverse a list in Python?", 0.9
-    )
 
 
-def test_without_the_verifier_only_near_identical_questions_match(monkeypatch):
-    monkeypatch.setattr(question_match, "_get_verifier", lambda: None)
-    assert question_match.compare("symptoms of the flu", "flu symptoms list", 0.96).same
-    assert not question_match.compare("symptoms of the flu", "flu symptoms list", 0.9).same
+@pytest.mark.parametrize("reply", [RuntimeError("down"), "not json", "{}", '{"same": "true"}'])
+async def test_doubt_is_never_a_match(reply):
+    verdict = await compare("symptoms of influenza", "signs of the flu", Judge(reply))
+    assert not verdict.same
+    assert verdict.reason
