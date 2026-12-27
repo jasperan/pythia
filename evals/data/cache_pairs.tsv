@@ -269,3 +269,9 @@ intent	raspberry pi 5 power consumption	raspberry pi 5 release date
 intent	how tall is lebron james	how much does lebron james earn
 intent	what does a paralegal do	how to become a paralegal
 intent	how are diamonds formed	how are diamonds graded
+entity	Why did the Roman Republic fall?	Why did the Roman Empire fall?
+entity	What is the capital of North Korea?	What is the capital of South Korea?
+entity	Symptoms of type A influenza	Symptoms of type B influenza
+same	How tall is Mount Everest?	What is the height of Mount Everest?
+same	How does photosynthesis work?	Explain photosynthesis
+same	Why did the Roman Republic fall?	What caused the fall of the Roman Republic?
