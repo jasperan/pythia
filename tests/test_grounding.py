@@ -1,5 +1,7 @@
 """Tests for answer grounding verification."""
 
+import pytest
+
 from pythia.server.grounding import (
     GroundingResult,
     GroundedClaim,
@@ -126,3 +128,52 @@ def test_grounding_result_dataclass():
 def test_grounded_claim_dataclass():
     c = GroundedClaim(text="test claim", cited_sources=[1, 2])
     assert c.grounded is False
+
+
+@pytest.mark.parametrize(
+    ("claim", "supported"),
+    [
+        ("The battery lasts 12 hours [1].", True),
+        ("The battery costs 12 dollars [1].", False),
+        ("The battery lasts 40 hours [1].", False),
+        ("The company made 3.5 million units last year [1].", True),
+        ("The company made 3.5 billion units last year [1].", False),
+        ("The battery charges to 80% in 40 minutes [1].", True),
+        ("The battery keeps 40% of its charge after minutes [1].", False),
+    ],
+)
+def test_a_figure_has_to_mean_the_same_thing_in_the_source(claim, supported):
+    page = (
+        "Its battery lasts 12 hours on one charge. The battery charges to 80% in 40 minutes. "
+        "The company made 3.5 million units last year."
+    )
+    result = verify_grounding(claim, [{"index": 1, "title": "", "snippet": page}])
+    assert result.claims[0].grounded is supported
+
+
+def test_words_from_all_over_a_long_page_do_not_add_up():
+    filler = "Unrelated filler sentence about gardening tools. " * 20
+    page = f"Volcanoes erupt. {filler} Teachers strike. {filler} Whales sing. {filler}"
+    source = [{"index": 1, "title": "", "snippet": page}]
+    result = verify_grounding("Volcanoes make teachers sing near whales on strike [1].", source)
+    assert not result.claims[0].grounded
+
+
+def test_offsets_count_the_way_javascript_does():
+    answer = "Rockets 🚀🚀 fly. The moon is far [1]."
+    event = verify_grounding(answer, [{"index": 1, "title": "", "snippet": "moon far"}]).to_event()
+    claim = event["claims"][0]
+    in_javascript = answer.encode("utf-16-le")[claim["start"] * 2 : claim["end"] * 2]
+    assert in_javascript.decode("utf-16-le") == "The moon is far [1]."
+
+
+def test_quotes_read_like_the_page_not_like_its_markup():
+    page = "Pythia was the high priestess at Delphi in central Greece . [ 2 ] She gave oracles [ edit ] ."
+    result = verify_grounding(
+        "The Pythia was the high priestess at Delphi [1].",
+        [{"index": 1, "title": "", "snippet": ""}],
+        {1: page},
+    )
+    assert result.claims[0].quotes[1] == (
+        "Pythia was the high priestess at Delphi in central Greece. She gave oracles."
+    )

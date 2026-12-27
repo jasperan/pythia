@@ -29,7 +29,7 @@ from pythia.server.oracle_cache import OracleCache
 from pythia.server.research_report import evolution_lines, write_corpus
 from pythia.server.searxng import SearxngClient, SearchResult
 from pythia.skills import SkillDef, SkillLoader
-from pythia.verification import review_report
+from pythia.verification import VerificationResult, review_report
 from pythia.workspace import ResearchLog, generate_slug
 
 logger = logging.getLogger(__name__)
@@ -559,11 +559,12 @@ class ResearchAgent:
             if sources:
                 reading.append(self._read_and_summarize(run, question, sources, semaphore))
                 continue
-            summary = (
-                "No new sources found; all search results were already used."
-                if results
-                else "No results found."
-            )
+            if results:
+                summary = "No new sources found; all search results were already used."
+            elif refusing := self.searxng.unresponsive:
+                summary = f"Nothing found. Search engines refusing: {', '.join(refusing)}."
+            else:
+                summary = "Nothing found."
             finding = Finding(question, summary, round_num=round_num)
             findings.append(finding)
             yield self._finding_event(finding)
@@ -719,6 +720,7 @@ class ResearchAgent:
             self.ollama, run.report, run.sources, run.model
         )
         run.report = reviewed
+        self._weigh_coverage(run, verification)
         yield ResearchEvent(
             ResearchEventType.VERIFY,
             {
@@ -768,7 +770,7 @@ class ResearchAgent:
             evolution=run.evolution,
         )
         provenance.research_files = [corpus_path]
-        await self._store(run, provenance)
+        stored = await self._store(run, provenance)
         self.log.append(
             run.slug,
             f"{run.kind.capitalize()} complete",
@@ -784,6 +786,7 @@ class ResearchAgent:
             "recalled_findings": len(run.recalled),
             "elapsed_ms": elapsed_ms,
             "slug": run.slug,
+            "stored": stored,
             "model": run.model,
             "verification_status": verification.status,
             "provenance": provenance.to_dict(),
@@ -798,7 +801,24 @@ class ResearchAgent:
             data |= {"refined_from": run.slug, "directive": run.directive}
         yield ResearchEvent(ResearchEventType.DONE, data)
 
-    async def _store(self, run: _Run, provenance: ProvenanceRecord) -> None:
+    def _weigh_coverage(self, run: _Run, verification: VerificationResult) -> None:
+        """Mark a report down when most of its questions went unanswered.
+
+        Every sentence can match its source in a report that rests on two pages out of ten searches.
+        """
+        found = sum(bool(f.sources) for f in run.findings)
+        if found > len(run.findings) / 2:
+            return
+        verification.status = "thin"
+        refusing = self.searxng.unresponsive
+        reason = f" Search engines refusing: {', '.join(refusing)}." if refusing else ""
+        verification.summary = (
+            f"Only {found} of {len(run.findings)} questions turned up new sources, so important "
+            f"parts may be missing.{reason} {verification.summary}"
+        )
+
+    async def _store(self, run: _Run, provenance: ProvenanceRecord) -> bool:
+        """Save the session. Returns whether it worked."""
         try:
             research_id = await self.cache.store_research(
                 query=run.query,
@@ -814,7 +834,9 @@ class ResearchAgent:
                 verification_status=provenance.verification_status,
                 verification_summary=provenance.verification_summary,
             )
-            if research_id:
+            if not research_id:
+                return False
+            if run.findings:
                 await self.cache.store_findings_batch(
                     research_id=research_id,
                     findings=[
@@ -835,6 +857,8 @@ class ResearchAgent:
             )
         except Exception as e:
             logger.warning("Failed to store research results: %s", e)
+            return False
+        return True
 
     # --- Prompt fragments -----------------------------------------------------------------------
 

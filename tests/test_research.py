@@ -887,3 +887,24 @@ async def test_research_without_anything_to_read_fails_instead_of_writing():
             events.append(event.event_type)
     assert events.count(ResearchEventType.ROUND_START) == 1
     assert ResearchEventType.TOKEN not in events
+
+
+async def test_a_report_resting_on_few_searches_says_so():
+    questions = '{"sub_queries": ["a", "b", "c"]}'
+    agent, _, cache, searxng = _make_agent(
+        ollama_generate_return=questions,
+        ollama_stream_tokens=["The one page says content [1]."],
+        config_overrides={"max_rounds": 1, "deep_scrape": False, "max_completeness_checks": 0},
+    )
+    page = SearchResult(1, "T", "https://e.com", "The one page says content")
+    searxng.search = AsyncMock(side_effect=lambda q: [page] if q == "a" else [])
+    searxng.unresponsive = ["brave (too many requests)"]
+    cache.store_research = AsyncMock(side_effect=ConnectionError("no listener"))
+
+    events = {e.event_type: e.data async for e in agent.research("anything")}
+    assert events[ResearchEventType.VERIFY]["status"] == "thin"
+    assert "1 of 3" in events[ResearchEventType.VERIFY]["summary"]
+    assert "brave" in events[ResearchEventType.VERIFY]["summary"]
+    # The database is down as well, and whoever is reading has to know
+    assert events[ResearchEventType.DONE]["stored"] is False
+    assert events[ResearchEventType.REPORT]["content"]
