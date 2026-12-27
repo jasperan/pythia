@@ -3,7 +3,7 @@
 // A Document owns one piece of cited text. It numbers sources in the order they are first cited,
 // draws a note for each beside the text, and ties sentence, citation and note together on hover.
 
-import { h, host } from "./dom.js";
+import { h, host, put } from "./dom.js";
 import { parse, plain, render } from "./markdown.js";
 
 const GAP = 12;
@@ -22,6 +22,7 @@ export class CitedText {
     this.element = h("div", { class: "cited" }, this.prose, this.margin);
     this.element.addEventListener("pointerover", (e) => this.#point(e.target));
     this.element.addEventListener("pointerleave", () => this.#highlight(null));
+    this.element.addEventListener("click", (e) => this.#tap(e));
     this.element.addEventListener("focusin", (e) => this.#point(e.target));
     this.resize = new ResizeObserver(() => this.#place());
     this.resize.observe(this.prose);
@@ -130,19 +131,18 @@ export class CitedText {
     for (const [key, note] of this.notes) {
       if (!this.order.includes(Number(key.split(":")[0]))) this.#dropNote(key, note);
     }
-    for (const index of this.order) this.#drawNote(`${index}:0`, index);
+    // Under the text there is one note per source, so it answers for every sentence that cites it.
+    for (const index of this.order) {
+      this.#drawNote(`${index}:0`, index, this.claims.filter((c) => !c.supported && c.sources.includes(index)));
+    }
   }
 
   /** Create or refresh one note. ``key`` is the source and which of its notes this is. */
-  #drawNote(key, index) {
-    const first = key.endsWith(":0");
-    const doubts = first
-      ? this.claims.filter((c) => !c.supported && c.sources.includes(index))
-      : [];
+  #drawNote(key, index, doubts) {
     const fresh = this.#note(index, doubts);
     const old = this.notes.get(key);
     if (old && old.dataset.key === fresh.dataset.key) return old;
-    if (!first) fresh.classList.add("again");
+    if (!key.endsWith(":0")) fresh.classList.add("again");
     if (old) {
       fresh.style.transform = old.style.transform;
       old.replaceWith(fresh);
@@ -159,10 +159,7 @@ export class CitedText {
   #note(index, doubts) {
     const { title, url, snippet } = this.sources.get(index);
     const number = this.number(index);
-    const missing = [...new Set(doubts.flatMap((c) => c.missing_numbers))];
-    const doubt =
-      doubts.length > 0 &&
-      (missing.length ? `Does not mention ${missing.join(", ")}` : "Wording not found in the text read");
+    const doubt = whyDoubted(doubts);
     return h(
       "a",
       {
@@ -191,28 +188,35 @@ export class CitedText {
    * again further down, where its note has scrolled away, gets a short one there.
    */
   #place({ settled = true } = {}) {
-    if (getComputedStyle(this.margin).position !== "absolute") {
+    if (!this.#hasMargin()) {
       this.element.parentElement?.style.removeProperty("min-height");
       return;
     }
     const top = this.prose.getBoundingClientRect().top;
     const cites = [...this.prose.querySelectorAll(".cite")].map((cite) => ({
       index: Number(cite.dataset.source),
+      claim: this.claims[cite.closest("[data-claim]")?.dataset.claim],
       y: cite.getBoundingClientRect().top - top - 4,
     }));
-    const last = new Map();
+    // First which citations each note stands for, so that it only shows doubts about those
+    const latest = new Map();
+    const wanted = [];
+    for (const { index, y, claim } of cites) {
+      let note = latest.get(index);
+      if (!note || y - note.y >= OUT_OF_SIGHT) {
+        note = { index, y, key: `${index}:${note ? note.nth + 1 : 0}`, nth: note ? note.nth + 1 : 0, doubts: [] };
+        latest.set(index, note);
+        wanted.push(note);
+      }
+      if (claim && !claim.supported) note.doubts.push(claim);
+    }
     const used = new Set();
     let free = 0;
-    for (const { index, y: level } of cites) {
-      const before = last.get(index);
-      if (before && level - before.y < OUT_OF_SIGHT) continue;
-      const nth = before ? before.nth + 1 : 0;
-      const key = `${index}:${nth}`;
-      const note = this.#drawNote(key, index);
+    for (const { index, key, doubts, y: level } of wanted) {
+      const note = this.#drawNote(key, index, doubts);
       const y = Math.max(level, free);
       note.style.transform = `translateY(${Math.round(y)}px)`;
       free = y + note.offsetHeight + GAP;
-      last.set(index, { y, nth });
       used.add(key);
     }
     for (const [key, note] of this.notes) if (!used.has(key)) this.#dropNote(key, note);
@@ -222,6 +226,21 @@ export class CitedText {
       const offset = this.element.getBoundingClientRect().top - parent.getBoundingClientRect().top;
       parent.style.minHeight = `${Math.round(offset + free)}px`;
     }
+  }
+
+  /** Without a margin or a mouse there is nothing to point at, so a tap brings the passage up. */
+  #tap(event) {
+    const cite = event.target.closest(".cite");
+    if (!cite || event.metaKey || event.ctrlKey) return;
+    if (this.#hasMargin() && matchMedia("(hover: hover)").matches) return;
+    event.preventDefault();
+    const index = Number(cite.dataset.source);
+    const claim = this.claims[cite.closest("[data-claim]")?.dataset.claim];
+    showPassage(this.number(index), this.sources.get(index), claim, cite.href);
+  }
+
+  #hasMargin() {
+    return getComputedStyle(this.margin).position === "absolute";
   }
 
   #point(target) {
@@ -250,6 +269,46 @@ export class CitedText {
     // The lit note shows its passage and needs more room.
     this.#place({ settled: false });
   }
+}
+
+/** What the citation check found missing, or false if it found nothing. */
+function whyDoubted(claims) {
+  if (!claims.length) return false;
+  const all = (key) => [...new Set(claims.flatMap((c) => c[key] ?? []))].join(", ");
+  if (all("missing_numbers")) return `Does not mention ${all("missing_numbers")}`;
+  if (all("misplaced_numbers")) return `Uses ${all("misplaced_numbers")} for something else`;
+  return "Wording not found in the text read";
+}
+
+let sheet;
+
+function showPassage(number, source, claim, href) {
+  if (!sheet) {
+    sheet = h("dialog", { class: "sheet", "aria-label": "Source" });
+    sheet.addEventListener("click", (e) => e.target === sheet && sheet.close());
+    document.body.append(sheet);
+    addEventListener("hashchange", () => sheet.close());
+  }
+  const quote = claim?.quotes?.[source.index];
+  const doubt = whyDoubted(claim && !claim.supported ? [claim] : []);
+  put(
+    sheet,
+    h(
+      "div",
+      { class: "sheet-body" },
+      h("p", { class: "sheet-host" }, h("span", { class: "note-number" }, number), host(source.url)),
+      h("h2", source.title),
+      doubt && h("p", { class: "note-doubt" }, doubt),
+      h("p", { class: "sheet-passage" }, quote ? `“${quote}”` : source.snippet),
+      h(
+        "div",
+        { class: "actions" },
+        h("a", { href, target: "_blank", rel: "noreferrer" }, "Open source"),
+        h("button", { type: "button", onclick: () => sheet.close() }, "Close"),
+      ),
+    ),
+  );
+  sheet.showModal();
 }
 
 /** A link that opens the page scrolled to the quoted passage, in browsers that can. */

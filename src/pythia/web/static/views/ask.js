@@ -3,9 +3,12 @@
 import { stream } from "../api.js";
 import { checkHealth, settings } from "../app.js";
 import { askLink, questionField } from "../composer.js";
-import { ago, button, count, duration, h, host, icon, put } from "../dom.js";
+import { ago, button, count, duration, h, host, icon, put, stateLine } from "../dom.js";
 import { CitedText } from "../scholia.js";
 import { startResearch } from "./research.js";
+
+// Fewer results than this make for a thin answer when it is the search engines' doing
+const THIN = 6;
 
 export function askView(page, { query }) {
   const question = query.get("q")?.trim();
@@ -23,46 +26,74 @@ export function askView(page, { query }) {
   const dock = h("div", { class: "dock" }, follow.element);
   page.append(thread, dock);
 
-  const add = (text) => {
+  // The follow-ups live in the address, each with the question it was understood as, so that a
+  // reload or a shared link brings the whole thread back from memory.
+  const remember = () => {
+    const search = new URLSearchParams({ q: question });
+    for (const turn of turns.slice(1)) {
+      search.append("then", turn.question);
+      search.append("as", turn.standalone ?? "");
+    }
+    history.replaceState(null, "", `#/ask?${search}`);
+  };
+
+  const add = (text, { standalone, stored } = {}) => {
     turns.at(-1)?.abort();
-    const history = turns
+    const conversation = turns
       .filter((t) => t.text.text)
       .flatMap((t) => [
         { role: "user", content: t.question },
         { role: "assistant", content: t.text.text.slice(0, 20000) },
       ])
       .slice(-10);
-    const turn = new Turn(text, { history, onask: add });
+    const turn = new Turn(text, { conversation, standalone, stored, onask: add, onsettled: remember });
     turns.push(turn);
     thread.append(turn.element);
-    if (turns.length > 1) turn.element.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (turns.length > 1) {
+      remember();
+      if (!standalone) turn.element.scrollIntoView({ block: "start" });
+    }
     return turn;
   };
 
   document.title = `${question} · Pythia`;
-  add(question);
-  return () => turns.forEach((t) => t.abort());
+  let left = false;
+  (async () => {
+    await add(question, { stored: query.get("m") }).finished;
+    const understood = query.getAll("as");
+    for (const [i, text] of query.getAll("then").entries()) {
+      // Whoever asks something new meanwhile wants that, not the rest of the old thread
+      if (left || turns.length !== i + 1) return;
+      await add(text, { standalone: understood[i] }).finished;
+    }
+  })();
+  return () => {
+    left = true;
+    turns.forEach((t) => t.abort());
+  };
 }
 
 class Turn {
-  constructor(question, { history, onask }) {
+  constructor(question, { conversation, standalone, stored, onask, onsettled }) {
     this.question = question;
-    this.history = history;
+    this.conversation = conversation;
+    this.standalone = standalone || null;
+    this.onsettled = onsettled;
     this.onask = onask;
     this.text = new CitedText();
-    this.state = h("p", { class: "state", role: "status" });
+    this.state = stateLine();
     this.notice = h("div", { class: "notices" });
     this.after = h("div", { class: "after" });
     this.element = h(
       "article",
       { class: "turn" },
-      h("h1", { class: question.length > 90 ? "question long" : "question" }, question),
-      this.state,
+      questionTitle(question),
+      this.state.element,
       this.notice,
       this.text.element,
       this.after,
     );
-    this.run();
+    this.finished = this.run({ stored });
   }
 
   abort() {
@@ -73,14 +104,10 @@ class Turn {
   #working(message) {
     this.message = message;
     const seconds = Math.floor((performance.now() - this.started) / 1000);
-    put(this.state,
-      h("span", { class: "dot working" }),
-      message,
-      seconds > 1 && h("span", { class: "elapsed", "aria-hidden": "true" }, `${seconds} s`),
-    );
+    this.state.set("working", message, seconds > 1 && `${seconds} s`);
   }
 
-  async run({ fresh = false } = {}) {
+  async run({ fresh = false, stored = null } = {}) {
     this.abort();
     this.controller = new AbortController();
     this.started = performance.now();
@@ -97,11 +124,12 @@ class Turn {
       const { events } = await stream("/search", {
         signal: this.controller.signal,
         body: {
-          query: this.question,
+          query: this.standalone ?? this.question,
           deep: true,
           fresh,
+          ...(stored && { reuse: stored }),
           ...(settings.model && { model: settings.model }),
-          ...(this.history.length && { conversation_history: this.history }),
+          ...(!this.standalone && this.conversation.length && { conversation_history: this.conversation }),
         },
       });
       for await (const { type, data } of events) this.#receive(type, data);
@@ -128,11 +156,8 @@ class Turn {
           h("span", { class: "dot" }),
           h(
             "span",
-            "Remembered “",
-            h("a", { href: askLink(data.query) }, data.query),
-            "”, but ",
-            data.reason,
-            ", so this answer is from the web.",
+            `Pythia remembers “${data.query}” but did not use it: ${data.reason}. `,
+            h("a", { href: `${askLink(data.query)}&m=${data.id}` }, "Show that answer"),
           ),
         ),
       );
@@ -153,7 +178,7 @@ class Turn {
 
   #failed(message) {
     clearInterval(this.clock);
-    put(this.state, h("span", { class: "dot failed" }), "No answer");
+    this.state.set("failed", "No answer");
     put(this.after,
       h("p", { class: "problem", role: "alert" }, message),
       h("div", { class: "actions" }, button("Try again", { icon: "again", onclick: () => this.run() })),
@@ -163,22 +188,21 @@ class Turn {
 
   #done(data) {
     clearInterval(this.clock);
-    put(this.state,
-      h("span", { class: this.memory ? "dot memory" : "dot web" }),
+    this.state.set(
+      this.memory ? "memory" : "web",
       this.memory
-        ? h(
-            "span",
-            { class: "memory" },
-            `From memory in ${duration(data.response_time_ms)}, answered ${ago(this.memory.created_at)}`,
-          )
-        : h(
-            "span",
-            { class: "web" },
-            `From ${count(data.sources_count, "search result")} in ${duration(data.response_time_ms)}`,
-          ),
-      h("span", { class: "with" }, `with ${data.model}`),
+        ? `From memory in ${duration(data.response_time_ms)}, answered ${ago(this.memory.created_at)}`
+        : `From ${count(data.sources_count, "search result")} in ${duration(data.response_time_ms)}`,
+      `with ${data.model}`,
     );
-    if (this.memory && this.memory.query.toLowerCase() !== this.question.toLowerCase()) {
+    const refusing = data.engines_refusing ?? [];
+    if (refusing.length && data.sources_count < THIN) {
+      this.notice.append(
+        h("p", { class: "notice" }, `${count(refusing.length, "search engine")} refused to answer, so this rests on few results.`),
+      );
+    }
+    this.onsettled();
+    if (this.memory && this.memory.query.toLowerCase() !== (this.standalone ?? this.question).toLowerCase()) {
       this.notice.append(
         h("p", { class: "notice memory" }, h("span", { class: "dot" }), h("span", "First asked as “", this.memory.query, "”")),
       );
@@ -251,39 +275,55 @@ function describe(message, sources) {
   return null;
 }
 
-/** How many cited sentences the check could match, and a way to the ones it could not. */
+/** The question as a heading. A very long one is cut short until asked for. */
+export function questionTitle(question) {
+  const title = h("h1", { class: question.length > 90 ? "question long" : "question" }, question);
+  if (question.length < 280) return title;
+  title.classList.add("cut");
+  const more = button("Show all of it", {
+    class: "link",
+    onclick: () => {
+      title.classList.remove("cut");
+      more.remove();
+    },
+  });
+  return h("div", title, more);
+}
+
+/** What the citation check found. It compares words and figures, and claims no more than that. */
 export function groundingLine(grounding, text) {
   const { total_claims: total, grounded_claims: matched } = grounding;
   if (!total) {
-    return h("p", { class: "grounding doubtful" }, "Nothing in this answer cites a source, so nothing was checked.");
+    return h("p", { class: "grounding" }, "Nothing in this answer cites a source, so nothing was checked.");
   }
-  const doubtful = total - matched;
+  if (matched === total) {
+    return h(
+      "p",
+      { class: "grounding" },
+      total === 1
+        ? "The words and figures of the cited sentence appear in its source."
+        : `The words and figures of all ${total} cited sentences appear in their sources.`,
+    );
+  }
   return h(
     "p",
-    { class: doubtful ? "grounding doubtful" : "grounding" },
-    icon(doubtful ? "stop" : "check"),
-    h(
-      "span",
-      doubtful
-        ? `${matched} of ${count(total, "cited sentence")} match the source they cite. `
-        : `${total === 1 ? "The cited sentence matches its source" : `All ${total} cited sentences match the source they cite`}. `,
-      doubtful > 0 &&
-        h(
-          "button",
-          {
-            type: "button",
-            class: "link",
-            onclick: () => {
-              const all = [...text.prose.querySelectorAll(".claim.doubtful")];
-              const at = (text.shown = ((text.shown ?? -1) + 1) % all.length);
-              all[at]?.scrollIntoView({ behavior: "smooth", block: "center" });
-              for (const node of all) node.classList.toggle("lit", node === all[at]);
-            },
-          },
-          doubtful === 1 ? "Show the other" : "Show the others",
-        ),
-    ),
+    { class: "grounding" },
+    `The words and figures of ${matched} of ${count(total, "cited sentence")} appear in their sources. `,
+    showDoubtful(text, total - matched === 1 ? "Show the other" : "Show the others"),
   );
+}
+
+/** Steps through the sentences the check could not match. */
+export function showDoubtful(text, label) {
+  return button(label, {
+    class: "link",
+    onclick: () => {
+      const all = [...text.prose.querySelectorAll(".claim.doubtful")];
+      const at = (text.shown = ((text.shown ?? -1) + 1) % all.length);
+      all[at]?.scrollIntoView({ block: "center" });
+      for (const node of all) node.classList.toggle("lit", node === all[at]);
+    },
+  });
 }
 
 export function uncitedList(text) {

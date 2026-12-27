@@ -3,15 +3,16 @@
 import { get, Offline, remove, stream } from "../api.js";
 import { settings } from "../app.js";
 import { questionField } from "../composer.js";
-import { ago, button, count, duration, h, put } from "../dom.js";
+import { ago, button, count, duration, h, put, stateLine } from "../dom.js";
 import { CitedText } from "../scholia.js";
-import { copyButton, groundingLine, uncitedList } from "./ask.js";
+import { copyButton, questionTitle, showDoubtful, uncitedList } from "./ask.js";
 
 const VERDICTS = {
   pass: ["web", "Checked"],
   pass_with_notes: ["web", "Checked and corrected"],
   unchecked: ["", "Not checked"],
   fail: ["failed", "Weakly sourced"],
+  thin: ["failed", "Thin evidence"],
 };
 const CHANGES = {
   contradiction: "Contradicts",
@@ -148,7 +149,7 @@ class RunView {
     this.sources = 0;
     this.started = Date.now();
     this.title = h("h1", { class: "question" }, this.query);
-    this.state = h("p", { class: "state", role: "status" });
+    this.state = stateLine();
     this.trail = h("ol", { class: "trail" });
     this.text = new CitedText();
     this.report = h("section", { class: "draft", hidden: true }, h("h2", "Draft"), this.text.element);
@@ -163,7 +164,7 @@ class RunView {
       "article",
       { class: "turn" },
       this.title,
-      this.state,
+      this.state.element,
       h("p", { class: "aside" }, "This keeps going if you close the tab. Find it again under Research."),
       h("div", { class: "actions" }, this.cancel),
       this.trail,
@@ -187,12 +188,8 @@ class RunView {
 
   #say(message) {
     this.message = message;
-    put(this.state,
-      h("span", { class: "dot working" }),
-      message,
-      h("span", { class: "elapsed", "aria-hidden": "true" }, duration(Math.floor((Date.now() - this.started) / 1000) * 1000 || 1000).replace(".0 s", " s")),
-      this.sources ? h("span", { class: "elapsed" }, count(this.sources, "source")) : null,
-    );
+    const elapsed = duration(Math.floor((Date.now() - this.started) / 1000) * 1000 || 1000).replace(".0 s", " s");
+    this.state.set("working", message, [elapsed, this.sources && count(this.sources, "source")].filter(Boolean).join(" · "));
   }
 
   #step(title, ...content) {
@@ -248,11 +245,27 @@ class RunView {
     } else if (type === "token") this.text.append(data.content);
     else if (type === "verify") {
       this.#step("Checked every cited sentence", h("p", data.summary), corrections(data.issues));
+    } else if (type === "grounding") this.claims = data.claims;
+    else if (type === "report") {
+      this.text.set(data.content, this.claims);
     } else if (type === "done") {
       if (data.error) this.failed(data.error);
+      else if (!data.stored) this.#unsaved(data);
       else if (location.hash === `#/run/${this.id}`) location.replace(`#/research/${data.slug}`);
       this.finished = true;
     }
+  }
+
+  /** Without the database there is no page to go to, so the finished report stays here. */
+  #unsaved({ slug, elapsed_ms: elapsed }) {
+    this.stop();
+    this.cancel.remove();
+    this.state.set("failed", "Finished but not saved", duration(elapsed));
+    this.element.querySelector(".aside").replaceWith(
+      h("p", { class: "problem", role: "alert" }, "Memory could not be reached, so this report is lost when you leave. Copy or save it now."),
+    );
+    this.report.querySelector("h2").remove();
+    this.report.append(h("div", { class: "actions" }, exportButtons(this.query, slug, this.text)));
   }
 
   ended() {
@@ -262,7 +275,7 @@ class RunView {
   failed(message) {
     this.stop();
     this.cancel.remove();
-    put(this.state, h("span", { class: "dot failed" }), "No report");
+    this.state.set("failed", "No report");
     this.element.querySelector(".aside").replaceWith(
       h("p", { class: "problem", role: "alert" }, message, " ", h("a", { href: "#/research" }, "Back to research")),
     );
@@ -299,7 +312,7 @@ function findingRow(finding) {
       "summary",
       h("span", { class: finding.summary_failed || !read ? "dot" : "dot web" }),
       h("span", finding.sub_query),
-      h("span", { class: "elapsed" }, read ? count(read, "source") : "nothing new"),
+      h("span", { class: "elapsed" }, read ? count(read, "source") : /^No new/.test(finding.summary) ? "nothing new" : "nothing found"),
     ),
     summary.prose,
   );
@@ -339,29 +352,31 @@ export function reportView(page, { params: [slug] }) {
     .then((research) => {
       document.title = `${research.query} · Pythia`;
       const contents = h("nav", { class: "contents", "aria-label": "Contents" });
+      const folded = h("details", { class: "contents-folded", hidden: true }, h("summary", "Contents"));
       const text = new CitedText({
         onheadings: (headings) => {
           observer?.disconnect();
           const sections = headings.filter((x) => x.level > 1 && x.level < 4);
-          if (sections.length < 3) return contents.replaceChildren();
+          folded.hidden = sections.length < 3;
+          if (folded.hidden) return contents.replaceChildren();
           const top = Math.min(...sections.map((x) => x.level));
-          const entries = sections
-            .filter((x) => x.level === top)
-            .map((x) => ({
-              ...x,
-              link: h(
-                "a",
-                {
-                  href: location.hash,
-                  onclick: (e) => {
-                    e.preventDefault();
-                    x.node.scrollIntoView({ behavior: "smooth", block: "start" });
-                  },
+          const link = (x) =>
+            h(
+              "a",
+              {
+                href: location.hash,
+                onclick: (e) => {
+                  e.preventDefault();
+                  folded.open = false;
+                  x.node.scrollIntoView({ block: "start" });
                 },
-                x.title,
-              ),
-            }));
+              },
+              x.title,
+            );
+          const entries = sections.filter((x) => x.level === top).map((x) => ({ ...x, link: link(x) }));
           contents.replaceChildren(h("ul", entries.map((x) => h("li", x.link))));
+          folded.lastElementChild.matches("ul") && folded.lastElementChild.remove();
+          folded.append(h("ul", entries.map((x) => h("li", link(x)))));
           observer = new IntersectionObserver(
             () => {
               const current = entries.findLast((x) => x.node.getBoundingClientRect().top < 160) ?? entries[0];
@@ -376,7 +391,7 @@ export function reportView(page, { params: [slug] }) {
       // The report opens with its own title, and the page already has one.
       const report = research.report.replace(/^\s*# [^\n]*\n/, (title) => " ".repeat(title.length - 1) + "\n");
       text.set(report, research.grounding.claims);
-      page.append(contents, article(research, text));
+      page.append(contents, article(research, text, folded));
     })
     .catch((error) =>
       page.append(h("h1", "Report not found"), h("p", { class: "problem", role: "alert" }, error.message), h("a", { href: "#/research" }, "All research")),
@@ -384,9 +399,29 @@ export function reportView(page, { params: [slug] }) {
   return () => observer?.disconnect();
 }
 
-function article(research, text) {
+/** Copy and save. The markdown has the numbering the reader sees and lists the sources. */
+function exportButtons(query, slug, text) {
+  const markdown = () => `# ${query}\n\n${text.toMarkdown()}`;
+  return [
+    copyButton(markdown),
+    button("Save as Markdown", {
+      icon: "save",
+      onclick: () => {
+        const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown" }));
+        h("a", { href: url, download: `${slug}.md` }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+    }),
+  ];
+}
+
+function article(research, text, contents) {
   const { slug } = research;
-  const [tone, verdict] = VERDICTS[research.verification_status] ?? VERDICTS.unchecked;
+  const { total_claims: total, grounded_claims: matched } = research.grounding;
+  const doubtful = total - matched;
+  let [tone, verdict] = VERDICTS[research.verification_status] ?? VERDICTS.unchecked;
+  // The same check that underlines sentences below has a say in what stands above them
+  if (tone === "web" && doubtful > total / 4) [tone, verdict] = ["failed", "Partly supported"];
   const problem = h("p", { class: "problem", role: "alert", hidden: true });
   const begin = (path, body, label) =>
     startResearch(path, body, label).catch((error) => {
@@ -395,7 +430,6 @@ function article(research, text) {
     });
 
   const rounds = Map.groupBy(research.findings, (f) => f.round_num);
-  const markdown = () => `# ${research.query}\n\n${text.toMarkdown()}`;
   const refine = questionField({
     label: "Go deeper",
     placeholder: "Go deeper on one part of this",
@@ -406,7 +440,7 @@ function article(research, text) {
   return h(
     "article",
     { class: "turn" },
-    h("h1", { class: research.query.length > 90 ? "question long" : "question" }, research.query),
+    questionTitle(research.query),
     h(
       "p",
       { class: "state" },
@@ -424,9 +458,17 @@ function article(research, text) {
         ].join(" · "),
       ),
     ),
-    research.verification_status !== "pass" &&
-      research.verification_summary &&
-      h("p", { class: "notice" }, research.verification_summary),
+    h(
+      "p",
+      { class: "notice" },
+      research.verification_summary,
+      doubtful > 0 && [
+        doubtful === 1
+          ? " The wording or figures of 1 sentence, underlined below, could not be found in its source. "
+          : ` The wording or figures of ${doubtful} sentences, underlined below, could not be found in their sources. `,
+        showDoubtful(text, doubtful === 1 ? "Show it" : "Show them"),
+      ],
+    ),
     h(
       "details",
       { class: "method" },
@@ -439,23 +481,15 @@ function article(research, text) {
         ),
       ),
     ),
+    contents,
     text.element,
     h(
       "div",
       { class: "after" },
-      groundingLine(research.grounding, text),
       h(
         "div",
         { class: "actions" },
-        copyButton(markdown),
-        button("Save as Markdown", {
-          icon: "save",
-          onclick: () => {
-            const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown" }));
-            h("a", { href: url, download: `${slug}.md` }).click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-          },
-        }),
+        exportButtons(research.query, slug, text),
         button("Look for what is missing", {
           icon: "follow",
           onclick: () => begin(`/research/continue/${encodeURIComponent(slug)}`, {}, research.query),

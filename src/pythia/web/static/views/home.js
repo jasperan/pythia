@@ -7,7 +7,7 @@ import { startResearch } from "./research.js";
 const MODES = {
   answer: {
     label: "Answer",
-    hint: "Searches, reads the top pages and answers in seconds",
+    hint: "Searches the web, reads the top pages and answers",
     placeholder: "Ask a question",
   },
   research: {

@@ -65,6 +65,21 @@ export function duration(ms) {
   return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
 }
 
+/** A line that says what is going on. Only the message is read out, not the seconds going by. */
+export function stateLine() {
+  const dot = h("span", { class: "dot working" });
+  const message = h("span", { role: "status" });
+  const extra = h("span", { class: "elapsed" });
+  return {
+    element: h("p", { class: "state" }, dot, message, extra),
+    set(tone, content, more = "") {
+      dot.className = `dot ${tone}`;
+      if (message.textContent !== content) put(message, content);
+      put(extra, more);
+    },
+  };
+}
+
 const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 export function ago(iso) {

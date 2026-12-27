@@ -83,7 +83,7 @@ async function navigate() {
     const match = path.match(pattern);
     if (!match) continue;
     document.title = "Pythia";
-    scrollTo(0, 0);
+    scrollTo({ top: 0, behavior: "instant" });
     const page = h("div", { class: "page" });
     main.replaceChildren(page);
     leave = view(page, { params: match.slice(1).map(decodeURIComponent), query: new URLSearchParams(search) });
@@ -94,7 +94,9 @@ async function navigate() {
 
 const SERVICES = [
   ["llm", "Language model", (d) => d.model, "Not answering. Is Ollama running?"],
-  ["searxng", "Web search", () => "SearXNG", "Not answering. Questions cannot be searched."],
+  ["searxng", "Web search", ({ engines_refusing: refusing = [] }) =>
+      refusing.length ? `SearXNG. Refused last time: ${refusing.join(", ")}` : "SearXNG",
+    "Not answering. Questions cannot be searched."],
   ["oracle", "Memory", (d) => `${d.cache_size} answers in Oracle`, "Not answering. Pythia still answers, but forgets."],
 ];
 

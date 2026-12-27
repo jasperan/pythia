@@ -82,7 +82,9 @@ function draw({ points, links }) {
       h("span", { class: p ? (p.kind === "answer" ? "dot memory" : "dot web") : "dot" }),
       p
         ? `${p.label} · ${p.kind === "answer" ? "answer" : "research finding"}, ${ago(p.created_at)}`
-        : "Close together means close in meaning. Point at a dot to read it, press it to open it.",
+        : matchMedia("(hover: hover)").matches
+          ? "Close together means close in meaning. Point at a dot to read it, press it to open it."
+          : "Close together means close in meaning. Tap a dot to open it.",
     );
   };
   caption(null);

@@ -80,6 +80,7 @@
 }
 html {
   scrollbar-gutter: stable;
+  scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
 }
 body {
@@ -311,6 +312,11 @@ h2 {
   font: 500 0.9375rem/1.4 var(--text);
 }
 
+/* The follow-up field stays at the bottom. Keep what is tabbed or jumped to clear of it. */
+html:has(.dock) {
+  scroll-padding-bottom: 7rem;
+}
+
 /* --- Asking --- */
 
 .question-field {
@@ -522,16 +528,28 @@ textarea::placeholder {
 .turn + .turn .question {
   font-size: 1.875rem;
 }
+.question.cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.question.cut + .link {
+  margin-top: 0.5rem;
+  color: var(--ink-2);
+}
 .state {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.625rem;
   margin-top: 1rem;
   font-size: 0.9375rem;
   color: var(--ink-2);
 }
-.state .dot,
+.state .dot {
+  margin-right: 0.625rem;
+  vertical-align: 0.0625rem;
+}
+.state :is(.with, .elapsed) {
+  margin-left: 0.625rem;
+}
 .notice .dot {
   align-self: center;
 }
@@ -794,8 +812,7 @@ textarea::placeholder {
   .note.again {
     display: flex;
   }
-  .note.again:not(.lit) .note-title,
-  .note.again .note-doubt {
+  .note.again:not(.lit) .note-title {
     display: none !important;
   }
   .margin {
@@ -835,22 +852,45 @@ textarea::placeholder {
   }
 }
 
+.sheet {
+  width: min(100%, 40rem);
+  max-width: none;
+  max-height: 75vh;
+  margin: auto auto 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--surface);
+  color: var(--ink);
+}
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+.sheet-body {
+  padding: 1.25rem 1.25rem calc(1rem + env(safe-area-inset-bottom));
+}
+.sheet-host {
+  display: flex;
+  gap: 0.625rem;
+  font-size: 0.9375rem;
+}
+.sheet h2 {
+  margin-top: 0.25rem;
+}
+.sheet-passage {
+  margin-top: 0.75rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 .after {
   max-width: var(--measure);
   margin-top: 1.75rem;
 }
 .grounding {
-  display: flex;
-  gap: 0.5rem;
   color: var(--ink-2);
   font-size: 0.9375rem;
-}
-.grounding .icon {
-  margin-top: 0.3125rem;
-  color: var(--web);
-}
-.grounding.doubtful .icon {
-  color: var(--doubt);
 }
 .link {
   padding: 0;
@@ -866,7 +906,7 @@ textarea::placeholder {
   gap: 0.25rem;
   margin: 0.75rem 0 0 -0.625rem;
 }
-.actions button {
+.actions :is(button, a) {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -877,8 +917,9 @@ textarea::placeholder {
   background: none;
   color: var(--ink-2);
   font-size: 0.9375rem;
+  text-decoration: none;
 }
-.actions button:hover {
+.actions :is(button, a):hover {
   background: var(--press);
   color: var(--ink);
 }
@@ -1052,7 +1093,20 @@ summary {
 .contents {
   display: none;
 }
+.contents-folded {
+  max-width: var(--measure);
+  margin-top: 0.5rem;
+  font-size: 0.9375rem;
+  color: var(--ink-2);
+}
+.contents-folded a {
+  display: block;
+  padding: 0.3125rem 0 0.3125rem 1.125rem;
+}
 @media (min-width: 92rem) {
+  .contents-folded {
+    display: none;
+  }
   .report-page {
     position: relative;
   }
