@@ -293,3 +293,15 @@ async def test_searxng_drops_other_versions_and_scripts_of_a_page():
 async def test_searxng_returns_no_more_than_asked_for():
     client, _ = _searxng({"q": ["a", "b", "c", "d"]}, max_results=3)
     assert [r.title for r in await client.search("q")] == ["a", "b", "c"]
+
+
+async def test_ollama_failures_say_what_to_do():
+    client = OllamaClient(base_url="http://ollama:1", model="m")
+    client._client = AsyncMock(is_closed=False)
+    for failure, message in (
+        (httpx.ConnectError("refused"), "not running at http://ollama:1"),
+        (httpx.ReadTimeout(""), "did not answer within"),
+    ):
+        client._client.post = AsyncMock(side_effect=failure)
+        with pytest.raises(RuntimeError, match=message):
+            await client.generate("s", "u")

@@ -24,7 +24,7 @@ from pythia.config import PythiaConfig
 from pythia.paths import WEB_ROOT, skills_dir
 from pythia.server import question_match
 from pythia.server.grounding import verify_grounding
-from pythia.server.llm_client import create_llm_client
+from pythia.server.llm_client import LLMClient, create_llm_client
 from pythia.server.memory_map import layout
 from pythia.server.oracle_cache import OracleCache
 from pythia.server.research import ResearchAgent, ResearchFailed, public_source
@@ -104,13 +104,18 @@ async def _as_sse(events: AsyncIterator) -> AsyncIterator[dict]:
         yield {"event": "done", "data": json.dumps({"error": error})}
 
 
-def _warm_up() -> None:
-    """Load the local models so that the first question does not pay for it."""
-    try:
-        embeddings.warm_up()
-        question_match.warm_up()
-    except Exception as exc:
-        logger.warning("Could not preload the embedding model: %s", exc)
+async def _warm_up(llm: LLMClient) -> None:
+    """Load every model, so that the first question does not pay for it."""
+    loading = {
+        "language model": llm.warm_up(),
+        "embedding model": asyncio.to_thread(embeddings.warm_up),
+        "question matcher": asyncio.to_thread(question_match.warm_up),
+    }
+    for name, outcome in zip(
+        loading, await asyncio.gather(*loading.values(), return_exceptions=True), strict=True
+    ):
+        if isinstance(outcome, Exception):
+            logger.warning("Could not preload the %s: %s", name, outcome)
 
 
 def create_app(config: PythiaConfig) -> FastAPI:
@@ -133,7 +138,7 @@ def create_app(config: PythiaConfig) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await cache.connect()
-        warming = asyncio.create_task(asyncio.to_thread(_warm_up))
+        warming = asyncio.create_task(_warm_up(llm))
         yield
         warming.cancel()
         await runs.close()

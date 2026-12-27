@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import date
 
 import httpx
@@ -92,6 +93,25 @@ def build_search_prompt(
     return f"{_SYSTEM_PROMPT}\n\n{today_line()}", user
 
 
+# Until the first word. Loading a model from a slow disk takes minutes, and so does reading long
+# sources without a GPU.
+_PATIENCE = 600.0
+
+
+@contextlib.contextmanager
+def _explained(base_url: str) -> Iterator[None]:
+    """Turn connection failures into something a reader can act on."""
+    try:
+        yield
+    except httpx.ConnectError as exc:
+        raise RuntimeError(f"Ollama is not running at {base_url}.") from exc
+    except httpx.TimeoutException as exc:
+        raise RuntimeError(
+            f"Ollama did not answer within {_PATIENCE / 60:.0f} minutes. "
+            "A smaller model may suit this machine better."
+        ) from exc
+
+
 class OllamaClient:
     """Async client for Ollama API — LLM inference only; embeddings are generated in Python."""
 
@@ -105,7 +125,7 @@ class OllamaClient:
         """Lazy-init a reusable HTTP client with connection pooling."""
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=10.0, read=120.0, write=10.0, pool=10.0),
+                timeout=httpx.Timeout(connect=10.0, read=_PATIENCE, write=10.0, pool=10.0),
             )
         return self._client
 
@@ -146,17 +166,19 @@ class OllamaClient:
         """Stream tokens from Ollama chat completion."""
         payload = self._payload(system, user, model, stream=True)
         client = self._get_client()
-        async with client.stream("POST", f"{self.base_url}/api/chat", json=payload) as resp:
-            self._check(resp, model)
-            async for line in resp.aiter_lines():
-                if not line:
-                    continue
-                chunk = json.loads(line)
-                content = chunk.get("message", {}).get("content", "")
-                if content:
-                    yield content
-                if chunk.get("done", False):
-                    break
+        request = client.stream("POST", f"{self.base_url}/api/chat", json=payload)
+        with _explained(self.base_url):
+            async with request as resp:
+                self._check(resp, model)
+                async for line in resp.aiter_lines():
+                    if not line:
+                        continue
+                    chunk = json.loads(line)
+                    content = chunk.get("message", {}).get("content", "")
+                    if content:
+                        yield content
+                    if chunk.get("done", False):
+                        break
 
     async def generate(
         self, system: str, user: str, json_mode: bool = False, model: str | None = None
@@ -166,7 +188,8 @@ class OllamaClient:
         if json_mode:
             payload["format"] = "json"
         client = self._get_client()
-        resp = await client.post(f"{self.base_url}/api/chat", json=payload)
+        with _explained(self.base_url):
+            resp = await client.post(f"{self.base_url}/api/chat", json=payload)
         self._check(resp, model)
         data = resp.json()
         content = data.get("message", {}).get("content", "")
@@ -179,6 +202,13 @@ class OllamaClient:
     ) -> list[str]:
         """Generate follow-up question suggestions based on query and answer."""
         return await generate_suggestions(self.generate, query, answer, model=model)
+
+    async def warm_up(self) -> None:
+        """Load the model now, so that the first question does not wait for it."""
+        payload = self._payload("", "", None, stream=False) | {"messages": []}
+        with _explained(self.base_url):
+            resp = await self._get_client().post(f"{self.base_url}/api/chat", json=payload)
+        self._check(resp, None)
 
     async def list_models(self) -> list[str]:
         """Names of the models Ollama has pulled."""
