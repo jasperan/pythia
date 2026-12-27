@@ -4,19 +4,51 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  checks:
+  python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
         with:
-          python-version: "3.12"
-      # Lint and the static architecture checks need neither torch, Oracle nor the network, so only
-      # what they import is installed. The full suite loads the all-MiniLM-L6-v2 model and the TUI
-      # integration tests probe localhost services, so it is run locally with .venv/bin/pytest.
-      - run: pip install ruff==0.15.13 vulture==2.16 pytest pytest-asyncio pydantic pyyaml
-      - run: ruff check src tests
-      - run: ruff format --check src tests
-      - run: vulture src
-      - run: PYTHONPATH=src pytest tests/test_architecture.py -q
+          path: ~/.cache/huggingface
+          key: models-${{ hashFiles('src/pythia/embeddings.py', 'src/pythia/server/question_match.py') }}
+      - run: uv sync --locked --extra dev
+      - run: uv run ruff check src tests evals
+      - run: uv run ruff format --check src tests evals
+      - run: uv run vulture src
+      # Needs no services. Tests that would use Oracle, SearXNG or Ollama use fakes.
+      - run: uv run pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "tests/web/*.test.mjs"
+
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gotui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gotui/go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t pythia:ci .
+      - run: PYTHIA_ORACLE_PASSWORD=x PYTHIA_SEARXNG_SECRET=x docker compose --profile app config -q
