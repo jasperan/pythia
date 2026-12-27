@@ -161,13 +161,13 @@ def test_oracle_cache_sql_matches_the_schema():
 
 
 def test_scraper_launches_no_browser():
-    """Only scrapling's static Fetcher is used; browser fetchers and Playwright stay out of src."""
+    """Scrapling only parses. Its browser fetchers and Playwright stay out of src."""
     for path in _python_sources():
         for module, name in _imports(path):
             root = module.split(".")[0]
             assert root not in {"playwright", "patchright"}, f"{path.name} imports {module}"
             if root == "scrapling":
-                assert (module, name) == ("scrapling.fetchers", "Fetcher"), (
+                assert (module, name) == ("scrapling.parser", "Selector"), (
                     f"{path.name} imports {module}.{name}; browser fetchers are not allowed"
                 )
 

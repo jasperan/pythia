@@ -2,14 +2,14 @@
 
 import socket
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from curl_cffi import CurlOpt
 
 from pythia.scraper import (
     ScrapedContent,
-    _fetch_public,
-    _is_public_http_url,
     _scrape_one_sync,
     scrape_urls,
     select_passages,
@@ -72,124 +72,117 @@ async def test_scrape_urls_falls_back_on_fetch_error():
     assert results[0].error == "boom"
 
 
-def test_scrape_one_sync_falls_back_on_fetch_error():
-    with (
-        patch("pythia.scraper._is_public_http_url", return_value=True),
-        patch("pythia.scraper.Fetcher.get", side_effect=RuntimeError("boom")),
-    ):
-        result = _scrape_one_sync("https://example.com/1", "snippet 1")
-
-    assert result.content == "snippet 1"
-    assert result.success is False
-    assert result.error == "boom"
+PUBLIC = "93.184.216.34"
+PAGE = f"<html><body><nav>Menu</nav><p>{'A sentence from the page. ' * 5}</p></body></html>"
 
 
-def test_scrape_one_sync_falls_back_on_short_content():
-    class FakePage:
-        def get_all_text(self, ignore_tags=()):
-            return "too short"
+class Web:
+    """Stands in for name resolution and for curl, and keeps every request."""
 
-    with (
-        patch("pythia.scraper._is_public_http_url", return_value=True),
-        patch("pythia.scraper.Fetcher.get", return_value=FakePage()),
-    ):
-        result = _scrape_one_sync("https://example.com/1", "snippet 1")
+    def __init__(self):
+        self.hosts = {"site.example": [PUBLIC], "inside.example": ["10.0.0.5"]}
+        self.replies = {}
+        self.requests = []
 
-    assert result.content == "snippet 1"
-    assert result.success is False
-    assert result.error == "insufficient content"
+    def resolve(self, host, *_, **__):
+        if host not in self.hosts:
+            raise socket.gaierror("no such host")
+        return [(None, None, None, "", (address, 0)) for address in self.hosts[host]]
+
+    def get(self, url, **options):
+        self.requests.append((url, options))
+        reply = {"status_code": 200, "headers": {}, "content": PAGE.encode(), "charset": "utf-8"}
+        return SimpleNamespace(url=url, **reply | self.replies.get(url, {}))
+
+
+@pytest.fixture
+def web(monkeypatch):
+    web = Web()
+    monkeypatch.setattr("pythia.scraper.socket.getaddrinfo", web.resolve)
+    monkeypatch.setattr("pythia.scraper.requests.get", web.get)
+    return web
+
+
+def test_a_page_is_read_without_its_menu(web):
+    page = _scrape_one_sync("https://site.example/a", "snippet")
+    assert page.success
+    assert page.content.startswith("A sentence from the page.")
+
+
+def test_the_connection_is_pinned_to_the_address_that_was_checked(web):
+    """Otherwise a name could resolve to a public address for the check and a private one after."""
+    _scrape_one_sync("https://site.example/a", "snippet")
+    options = web.requests[0][1]
+    assert options["curl_options"][CurlOpt.RESOLVE] == [f"site.example:443:{PUBLIC}"]
+    assert options["allow_redirects"] is False
 
 
 @pytest.mark.parametrize(
     "url",
     [
         "http://127.0.0.1/admin",
+        "http://[::1]/admin",
+        "http://169.254.169.254/latest/meta-data",
         "http://localhost/admin",
-        "http://10.0.0.5/admin",
+        "http://inside.example/admin",
+        "http://mixed.example/",
+        "https://unresolvable.example",
         "file:///etc/passwd",
     ],
 )
-def test_scrape_one_sync_blocks_non_public_urls(url):
-    with patch("pythia.scraper.Fetcher.get") as fetch:
-        result = _scrape_one_sync(url, "fallback")
-
-    fetch.assert_not_called()
-    assert result.content == "fallback"
-    assert result.success is False
-    assert result.error == "blocked non-public URL"
-
-
-def test_is_public_http_url_blocks_unresolvable_hosts():
-    with patch("pythia.scraper.socket.getaddrinfo", side_effect=socket.gaierror("no dns")):
-        assert _is_public_http_url("https://unresolvable.example") is False
-
-
-# ── Redirect handling ─────────────────────────────────────────────────────────
-# _is_public_http_url can only vet the URL it is handed, so redirects are followed one hop at a
-# time and each Location is validated before the next request. These tests pin that the fetcher is
-# not allowed to follow them itself, and that a hop to a non-public address is refused.
+def test_private_and_unknown_addresses_are_never_contacted(web, url):
+    web.hosts |= {
+        "127.0.0.1": ["127.0.0.1"],
+        "::1": ["::1"],
+        "169.254.169.254": ["169.254.169.254"],
+        "localhost": ["127.0.0.1"],
+        "mixed.example": [PUBLIC, "192.168.1.1"],
+    }
+    page = _scrape_one_sync(url, "snippet")
+    assert (page.success, page.content) == (False, "snippet")
+    assert "non-public" in page.error
+    assert web.requests == []
 
 
-def _fake_response(status: int = 200, location: str | None = None):
-    class FakeResponse:
-        def __init__(self) -> None:
-            self.status = status
-            self.headers = {"location": location} if location else {}
-
-        def get_all_text(self, ignore_tags=()):
-            return "plenty of scraped text to satisfy the length check " * 3
-
-    return FakeResponse()
+def test_a_redirect_to_another_public_page_is_followed(web):
+    web.replies["https://site.example/old"] = {"status_code": 301, "headers": {"location": "/new"}}
+    assert _scrape_one_sync("https://site.example/old", "snippet").success
+    assert [url for url, _ in web.requests] == [
+        "https://site.example/old",
+        "https://site.example/new",
+    ]
 
 
-def test_fetch_public_disables_fetcher_redirects():
-    with patch("pythia.scraper.Fetcher.get", return_value=_fake_response()) as fetch:
-        _fetch_public("https://example.com/one")
-
-    assert fetch.call_args.kwargs["follow_redirects"] is False
-
-
-def test_fetch_public_follows_a_validated_redirect_chain():
-    pages = [_fake_response(302, "https://example.com/two"), _fake_response(200)]
-
-    with (
-        patch("pythia.scraper.Fetcher.get", side_effect=pages) as fetch,
-        patch("pythia.scraper._is_public_http_url", return_value=True),
-    ):
-        page, final_url = _fetch_public("https://example.com/one")
-
-    assert fetch.call_count == 2
-    assert final_url == "https://example.com/two"
-    assert page.status == 200
+def test_a_redirect_to_a_private_address_is_not_followed(web):
+    web.replies["https://site.example/a"] = {
+        "status_code": 302,
+        "headers": {"location": "http://inside.example/admin"},
+    }
+    page = _scrape_one_sync("https://site.example/a", "snippet")
+    assert "non-public" in page.error
+    assert len(web.requests) == 1
 
 
-def test_fetch_public_refuses_too_many_redirects():
-    always_redirect = [_fake_response(302, "https://example.com/next")] * 10
-
-    with (
-        patch("pythia.scraper.Fetcher.get", side_effect=always_redirect),
-        patch("pythia.scraper._is_public_http_url", return_value=True),
-        pytest.raises(ValueError, match="too many redirects"),
-    ):
-        _fetch_public("https://example.com/one")
+def test_endless_redirects_stop(web):
+    web.replies["https://site.example/a"] = {"status_code": 302, "headers": {"location": "/a"}}
+    assert _scrape_one_sync("https://site.example/a", "snippet").error == "too many redirects"
 
 
-def test_scrape_one_sync_falls_back_when_a_redirect_target_is_not_public():
-    def validator(url: str) -> bool:
-        return "169.254.169.254" not in url
-
-    with (
-        patch("pythia.scraper._is_public_http_url", side_effect=validator),
-        patch(
-            "pythia.scraper.Fetcher.get",
-            return_value=_fake_response(302, "http://169.254.169.254/latest/meta-data/"),
-        ),
-    ):
-        result = _scrape_one_sync("https://example.com/one", "snippet")
-
-    assert result.success is False
-    assert "blocked redirect" in result.error
-    assert result.content == "snippet"
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        ({"status_code": 403}, "HTTP 403"),
+        ({"status_code": 503}, "HTTP 503"),
+        ({"headers": {"content-type": "application/pdf"}}, "not a web page"),
+        ({"content": b"<p>Loading</p>"}, "insufficient content"),
+        ({"content": b""}, "empty page"),
+    ],
+)
+def test_what_is_not_the_article_is_not_used(web, reply, error):
+    web.replies["https://site.example/a"] = reply
+    page = _scrape_one_sync("https://site.example/a", "snippet")
+    assert (page.success, page.content) == (False, "snippet")
+    assert error in page.error
 
 
 def test_select_passages_keeps_what_answers_the_question():
@@ -210,20 +203,3 @@ async def test_slow_pages_do_not_hold_up_the_rest(monkeypatch):
     monkeypatch.setattr("pythia.scraper._scrape_one_sync", scrape)
     pages = await scrape_urls([("slow", "snippet"), ("fast", "s")], budget_seconds=0.1)
     assert [(p.content, p.success) for p in pages] == [("snippet", False), ("page", True)]
-
-
-@pytest.mark.parametrize(
-    ("status", "kind"), [(403, "text/html"), (404, "text/html"), (200, "application/pdf")]
-)
-def test_error_pages_and_files_are_not_read_as_articles(monkeypatch, status, kind):
-    class Page:
-        headers = {"content-type": kind}
-
-        def get_all_text(self, **_):
-            return "Please verify you are human to continue. " * 10
-
-    Page.status = status
-    monkeypatch.setattr("pythia.scraper._fetch_public", lambda url: (Page(), url))
-    monkeypatch.setattr("pythia.scraper._is_public_http_url", lambda url: True)
-    page = _scrape_one_sync("https://e.com/a", "the snippet")
-    assert (page.success, page.content) == (False, "the snippet")
