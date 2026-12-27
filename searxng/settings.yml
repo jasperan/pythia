@@ -16,12 +16,22 @@ search:
     SearxEngineCaptcha: 1800
     SearxEngineTooManyRequests: 600
 
-# Several independent indexes, because one address gets refused by each of them now and then.
-# Brave, DuckDuckGo, Startpage, Google and Wikipedia are on by default. These are not.
+# Several sources, because one address gets refused by each of them now and then. Brave, DuckDuckGo,
+# Startpage and Google are on by default. These are not. Bing is left out on purpose: it answers
+# scripts with results for the first word only, and Yahoo returns the same index properly.
 engines:
-  - name: bing
+  - name: yahoo
     disabled: false
+    inactive: false
   - name: mojeek
     disabled: false
   - name: mwmbl
+    disabled: false
+  # The official API, which does not refuse anyone. The built-in "wikipedia" engine only matches titles.
+  - name: wikipedia full text
+    engine: mediawiki
+    shortcut: wpt
+    base_url: "https://{language}.wikipedia.org/"
+    search_type: text
+    number_of_results: 5
     disabled: false
