@@ -25,7 +25,7 @@ own, because that is what gets searched, matched and stored.
 
 Search results that have nothing to do with the question are dropped by embedding similarity. In 24 test searches every
 relevant result scored 0.35 or more and 99% of results for other questions 0.29 or less, so the
-limit is 0.3. If hardly anything is left, the search is repeated with the key words alone.
+limit is 0.3. The rest are ranked by that score, with a small bonus for the engines' first places. If hardly anything is left, the search is repeated with the key words alone.
 
 Searches go out one at a time and in the language of the question. Bursts from one address are what
 makes search engines refuse it.

@@ -21,8 +21,8 @@ from pythia.scraper import scrape_urls, select_passages
 
 logger = logging.getLogger(__name__)
 
-_CHARS_PER_PAGE = 5000
-_PAGES_READ = 4
+_CHARS_PER_PAGE = 4500
+_PAGES_READ = 5
 # One slow site should not hold up the answer.
 _READING_SECONDS = 5.0
 

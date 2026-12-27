@@ -14,8 +14,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/answer-dark.png">
-  <img src="docs/images/answer-light.png" alt="An answer in Pythia. Each cited source sits in the margin, level with the sentence that cites it.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/answer-dark.webp">
+  <img src="docs/images/answer-light.webp" alt="An answer in Pythia. Each cited source sits in the margin, level with the sentence that cites it.">
 </picture>
 
 ## Quick start
@@ -47,7 +47,7 @@ which is how "What is new in Python 3.12?" gets served as the answer about 3.13.
 and opposites, then has a second model judge whether both questions want the same answer. When it
 declines a close match, it tells you which one and why.
 
-<img src="docs/images/near-miss.png" alt="Pythia declining a similar stored question because the numbers differ">
+<img src="docs/images/near-miss.webp" alt="Pythia declining a similar stored question because the numbers differ">
 
 **Research builds on research.** In research mode it splits the question up, searches and reads in
 rounds until it sees no gaps, writes a report, and then reviews that report one cited sentence at a
@@ -55,11 +55,11 @@ time, correcting or removing what the sources do not say. The findings are store
 recalls the related ones and points out what has changed since. A run belongs to the server, so
 closing the tab does not stop it.
 
-<img src="docs/images/report.png" alt="A research report with contents on the left and sources in the margin">
+<img src="docs/images/report.webp" alt="A research report with contents on the left and sources in the margin">
 
 **You can see what it knows.** The memory page maps every stored answer and finding by meaning.
 
-<img src="docs/images/memory.png" alt="A map of stored questions, with related ones close together">
+<img src="docs/images/memory.webp" alt="A map of stored questions, with related ones close together">
 
 ## Other ways in
 

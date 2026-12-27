@@ -53,6 +53,17 @@ class ScrapedContent:
     error: str = ""
 
 
+def _unreadable(page: object) -> str:
+    """Why a response is not the page that was asked for, or an empty string if it is."""
+    status = getattr(page, "status", 200)
+    if status >= 400:
+        # The body is an error message or a CAPTCHA, not the article
+        return f"HTTP {status}"
+    headers = getattr(page, "headers", None) or {}
+    kind = headers.get("content-type") or headers.get("Content-Type") or "text/html"
+    return "" if kind.startswith(("text/", "application/xhtml")) else f"not a web page: {kind}"
+
+
 def _scrape_one_sync(url: str, fallback_snippet: str) -> ScrapedContent:
     """Scrape a single URL synchronously. Returns fallback on failure."""
     if not _is_public_http_url(url):
@@ -65,6 +76,8 @@ def _scrape_one_sync(url: str, fallback_snippet: str) -> ScrapedContent:
 
     try:
         page, _final_url = _fetch_public(url)
+        if problem := _unreadable(page):
+            return ScrapedContent(url=url, content=fallback_snippet, success=False, error=problem)
         text = page.get_all_text(ignore_tags=("script", "style", "nav", "footer", "header"))
         if not text or len(text.strip()) < 50:
             return ScrapedContent(

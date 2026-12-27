@@ -67,7 +67,7 @@ function describe(stats) {
     ...kept.flatMap((part, i) => (i ? [" and ", ...part] : part)),
     ". ",
     stats.cache_hits
-      ? `${count(stats.cache_hits, "question")} of ${stats.total_searches} came from memory, typically in ${duration(stats.median_hit_ms)} instead of ${duration(stats.median_miss_ms)}.`
+      ? `${stats.cache_hits} of ${count(stats.total_searches, "question")} came from memory, typically in ${duration(stats.median_hit_ms)} instead of ${duration(stats.median_miss_ms)}.`
       : "",
   ];
 }
@@ -129,7 +129,7 @@ function draw({ points, links }) {
 const shorten = (text) => {
   const subject = text
     .replace(/\?$/, "")
-    .replace(/^(what|how|why|who|when|where|which) (is|are|was|were|do|does|did|has|have|can) (the |a |an )?/i, "");
+    .replace(/^(what|how|why|who|when|where|which) (is|are|was|were|do|does|did|has|have|can) (the |a |an |i |you |we )?/i, "");
   const bare = subject.length > 36 ? `${subject.slice(0, 36).replace(/\s+\S*$/, "")}…` : subject;
   return bare[0].toUpperCase() + bare.slice(1);
 };

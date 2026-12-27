@@ -262,6 +262,15 @@ async def test_searxng_drops_unrelated_results():
     ]
 
 
+async def test_searxng_ranks_by_relevance_before_the_engines_order():
+    scores = {"tag page": 0.6, "homepage": 0.5, "the article": 0.84, "a forum": 0.6}
+    client, _ = _searxng(
+        {"q": list(scores)}, similarity=lambda _, texts: [scores[t.strip()] for t in texts]
+    )
+    titles = [r.title for r in await client.search("q")]
+    assert titles == ["the article", "tag page", "a forum", "homepage"]
+
+
 async def test_searxng_asks_again_with_key_words_when_little_is_relevant():
     client, asked = _searxng(
         {

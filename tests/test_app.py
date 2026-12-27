@@ -55,6 +55,7 @@ def app(mock_config):
         mock_ollama = MagicMock()
         mock_ollama.health = AsyncMock(return_value=True)
         mock_ollama.close = AsyncMock()
+        mock_ollama.warm_up = AsyncMock()
         mock_ollama.model = "qwen3.5:9b"
         mock_create_llm_client.return_value = mock_ollama
 

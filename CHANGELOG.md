@@ -19,7 +19,9 @@
   answer. Before, a question about Python 3.13 could get the answer about 3.12.
 - Reports are reviewed one cited sentence at a time. Only sentences that go beyond their sources are
   changed, where before the whole report was rewritten or replaced by a list of excerpts.
-- Search results unrelated to the question are dropped.
+- Questions are answered from the top pages in full, not from search snippets.
+- Search results are ranked by how well they fit the question, and unrelated ones dropped.
+- Searches go out one at a time, so that search engines block an instance less often.
 - The citation check compares numbers and reports each sentence separately.
 - The research log is written to `.pythia/research/LOG.md` instead of the project's `CHANGELOG.md`.
 - The database schema is applied on startup. `setup_schema.sql` and `migrations/` are gone.
@@ -31,6 +33,8 @@
 - Ollama's conversational sampling defaults were used, including a penalty for repeating a name or a
   citation.
 - An unavailable database stopped every search. Now answers are just not remembered.
+- Error pages, CAPTCHAs and PDF files were read as if they were the article.
+- Bing was listed in the SearXNG settings but never enabled.
 - Answers from searches without results were stored and served again.
 - Follow-up questions were matched and stored without their context.
 - The corrected version of a report was not what clients received.

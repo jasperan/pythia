@@ -210,3 +210,20 @@ async def test_slow_pages_do_not_hold_up_the_rest(monkeypatch):
     monkeypatch.setattr("pythia.scraper._scrape_one_sync", scrape)
     pages = await scrape_urls([("slow", "snippet"), ("fast", "s")], budget_seconds=0.1)
     assert [(p.content, p.success) for p in pages] == [("snippet", False), ("page", True)]
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"), [(403, "text/html"), (404, "text/html"), (200, "application/pdf")]
+)
+def test_error_pages_and_files_are_not_read_as_articles(monkeypatch, status, kind):
+    class Page:
+        headers = {"content-type": kind}
+
+        def get_all_text(self, **_):
+            return "Please verify you are human to continue. " * 10
+
+    Page.status = status
+    monkeypatch.setattr("pythia.scraper._fetch_public", lambda url: (Page(), url))
+    monkeypatch.setattr("pythia.scraper._is_public_http_url", lambda url: True)
+    page = _scrape_one_sync("https://e.com/a", "the snippet")
+    assert (page.success, page.content) == (False, "the snippet")

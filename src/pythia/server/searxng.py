@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 # other questions 0.29 or less. Spanish, German, French, Greek, Japanese, Russian and Chinese
 # questions scored 0.32 or more with results in their language.
 _MIN_RELEVANCE = 0.3
+_TOP_BONUS = 0.15
+# Engines return up to this many between them.
+_MAX_CANDIDATES = 60
 # With fewer results than this, ask again with the key words alone.
 _ENOUGH = 3
 _FILLER = frozenset(
@@ -117,7 +120,7 @@ class SearxngClient:
         return self._parse_results(data)
 
     async def _relevant(self, query: str, results: list[SearchResult]) -> list[SearchResult]:
-        """Leave out results in a script the question does not use, and those about something else."""
+        """The results about the question, best first, in scripts the question uses or Latin."""
         known = _scripts(query) | {"LATIN"}
         texts = {r.url: f"{r.title} {r.snippet}" for r in results}
         results = [r for r in results if _scripts(texts[r.url]) <= known]
@@ -130,7 +133,14 @@ class SearxngClient:
         except Exception as e:
             logger.warning("Could not rate search results: %s", e)
             return results
-        return [r for r, s in zip(results, scores, strict=True) if s >= _MIN_RELEVANCE]
+        # Mostly by relevance. The engines' order counts for little: it is good at the very top and,
+        # with some engines, arbitrary below.
+        ranked = sorted(
+            (-score - _TOP_BONUS / (place + 1), place)
+            for place, score in enumerate(scores)
+            if score >= _MIN_RELEVANCE
+        )
+        return [results[place] for _, place in ranked]
 
     def _parse_results(self, data: dict) -> list[SearchResult]:
         """Parse SearXNG JSON response into SearchResult objects."""
@@ -153,7 +163,7 @@ class SearxngClient:
                     snippet=item.get("content", ""),
                 )
             )
-            if len(results) >= 4 * self.max_results:
+            if len(results) >= _MAX_CANDIDATES:
                 break
         return results
 

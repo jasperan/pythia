@@ -243,7 +243,7 @@ class Turn {
 function describe(message, sources) {
   if (/^Searching web|^Searching\.|^Found/.test(message)) return "Searching the web";
   if (/^Scraping/.test(message)) {
-    const hosts = [...new Set(sources.slice(0, 4).map((s) => host(s.url)))];
+    const hosts = [...new Set(sources.slice(0, 5).map((s) => host(s.url)))];
     return `Reading ${hosts.join(", ")}`;
   }
   if (/^Synthesizing/.test(message)) return `Writing from ${count(sources.length, "result")}`;

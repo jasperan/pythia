@@ -36,7 +36,8 @@ export function parseInline(text, start = 0) {
       last = index + match[0].length;
       continue;
     }
-    push(between, last);
+    // A citation stays on the line of the word before it: no space, and a word joiner in its place.
+    push(g.cite ? between.trimEnd() && `${between.trimEnd()}\u2060` : between, last);
     const at = start + index;
     if (g.code) nodes.push({ type: "code", value: g.code.slice(1, -1), start: at });
     else if (g.cite) nodes.push({ type: "cite", ids: g.cite.match(/\d+/g).map(Number), start: at });
