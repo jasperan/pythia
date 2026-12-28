@@ -7,6 +7,7 @@
 - A web interface at the server's address, with each source in the margin next to the sentence that
   cites it. Works on phones, in light and dark.
 - Threads survive a reload and can be bookmarked.
+- Everything works with the keyboard, and screen readers hear progress, page changes and doubted citations.
 - `evals/` measures answers, memory and citations.
 - `pythia ask` for answers in the terminal and `pythia doctor` for finding what is misconfigured.
 - Research runs on the server and can be left, found again and stopped.
@@ -42,6 +43,9 @@
 - Error pages, CAPTCHAs and PDF files were read as if they were the article.
 - Specific questions often found nothing. Yahoo, Mwmbl, Mojeek and the full text of Wikipedia are now
   searched as well.
+- A long question was sent to the search engines word for word, which found little. Now its gist is
+  searched for and shown.
+- An answer that opens with having found nothing is no longer remembered.
 - A model stuck repeating itself went on until its context was full.
 - Answers from searches without results were stored and served again.
 - Follow-up questions were searched, answered and stored without their context.
