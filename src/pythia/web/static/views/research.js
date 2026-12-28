@@ -200,8 +200,10 @@ class RunView {
 
   receive(type, data) {
     this.lastType = type;
-    if (type === "status") this.#say(describe(data.message) ?? this.message);
-    else if (type === "recall") {
+    if (type === "status") {
+      if (/^Loading/.test(data.message)) this.resumed = true;
+      this.#say(describe(data.message) ?? this.message);
+    } else if (type === "recall") {
       this.#step(
         "Remembered",
         h(
@@ -220,7 +222,7 @@ class RunView {
         this.questions.set(question, row);
         list.append(row);
       }
-      this.#step(data.round === 1 ? "Splitting the question up" : "Filling the gaps", list);
+      this.#step(data.round === 1 && !this.resumed ? "Splitting the question up" : "Filling the gaps", list);
       this.#say(data.round === 1 ? "Searching and reading" : `Round ${data.round}: searching and reading`);
     } else if (type === "finding") {
       this.sources += data.num_sources;

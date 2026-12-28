@@ -3,7 +3,7 @@
 import { stream } from "../api.js";
 import { checkHealth, settings } from "../app.js";
 import { askLink, questionField } from "../composer.js";
-import { ago, button, count, duration, h, host, icon, put, stateLine } from "../dom.js";
+import { ago, button, count, duration, h, host, icon, put, quoted, stateLine } from "../dom.js";
 import { CitedText } from "../scholia.js";
 import { startResearch } from "./research.js";
 
@@ -144,7 +144,10 @@ class Turn {
     if (type === "status") {
       if (data.rewritten) {
         this.standalone = data.rewritten;
-        this.notice.append(h("p", { class: "notice" }, "Understood as “", data.rewritten, "”"));
+        this.notice.append(h("p", { class: "notice" }, `Understood as ${quoted(data.rewritten)}`));
+      }
+      if (data.searched_for) {
+        this.notice.append(h("p", { class: "notice" }, `Searched for ${quoted(data.searched_for)}`));
       }
       this.#working(describe(data.message, [...this.text.sources.values()]) ?? this.message);
     } else if (type === "cache" && data.state === "hit") this.memory = data;
@@ -156,7 +159,7 @@ class Turn {
           h("span", { class: "dot" }),
           h(
             "span",
-            `Pythia remembers “${data.query}” but did not use it: ${data.reason}. `,
+            `Pythia remembers ${quoted(data.query)} but did not use it: ${data.reason}. `,
             h("a", { href: `${askLink(data.query)}&m=${data.id}` }, "Show that answer"),
           ),
         ),
@@ -204,7 +207,7 @@ class Turn {
     this.onsettled();
     if (this.memory && this.memory.query.toLowerCase() !== (this.standalone ?? this.question).toLowerCase()) {
       this.notice.append(
-        h("p", { class: "notice memory" }, h("span", { class: "dot" }), h("span", "First asked as “", this.memory.query, "”")),
+        h("p", { class: "notice memory" }, h("span", { class: "dot" }), h("span", `First asked as ${quoted(this.memory.query)}`)),
       );
     }
     if (this.suggestions.length) {
@@ -282,9 +285,11 @@ export function questionTitle(question) {
   title.classList.add("cut");
   const more = button("Show all of it", {
     class: "link",
+    "aria-expanded": "false",
     onclick: () => {
-      title.classList.remove("cut");
-      more.remove();
+      const cut = title.classList.toggle("cut");
+      more.setAttribute("aria-expanded", String(!cut));
+      more.textContent = cut ? "Show all of it" : "Show less of it";
     },
   });
   return h("div", title, more);

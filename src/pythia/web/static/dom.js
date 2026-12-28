@@ -60,10 +60,13 @@ export const host = (url) => {
 /** 8.4 s, 3 min 12 s */
 export function duration(ms) {
   if (ms < 1000) return `${ms} ms`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
+
+/** A question quoted in a sentence, cut at a word when it would swamp the sentence. */
+export const quoted = (text) => `“${text.length > 120 ? `${text.slice(0, 120).replace(/\s+\S*$/, "")}…` : text}”`;
 
 /** A line that says what is going on. Only the message is read out, not the seconds going by. */
 export function stateLine() {

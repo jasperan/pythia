@@ -106,6 +106,7 @@ export class CitedText {
   #citation(ids, claim) {
     // A model sometimes cites a number it was never given. Showing it would look like a source.
     const known = ids.filter((id) => this.sources.has(id));
+    const doubt = whyDoubted(claim && !claim.supported ? [claim] : []);
     return h(
       "span",
       { class: "cites" },
@@ -114,12 +115,12 @@ export class CitedText {
         return h(
           "a",
           {
-            class: claim && !claim.supported ? "cite doubtful" : "cite",
+            class: doubt ? "cite doubtful" : "cite",
             href: atPassage(source.url, claim?.quotes?.[id]),
             target: "_blank",
             rel: "noreferrer",
             "data-source": id,
-            "aria-label": `Source ${this.number(id)}: ${host(source.url)}, ${source.title}`,
+            "aria-label": `Source ${this.number(id)}: ${host(source.url)}, ${source.title}${doubt ? `. ${doubt}` : ""}`,
           },
           this.number(id),
         );

@@ -312,6 +312,9 @@ h2 {
   font: 500 0.9375rem/1.4 var(--text);
 }
 
+html {
+  scroll-padding-top: 1rem;
+}
 /* The follow-up field stays at the bottom. Keep what is tabbed or jumped to clear of it. */
 html:has(.dock) {
   scroll-padding-bottom: 7rem;
@@ -479,9 +482,13 @@ textarea::placeholder {
   color: var(--ink-3);
 }
 .row-title {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .row:hover .row-title {
   text-decoration: underline;
@@ -534,7 +541,7 @@ textarea::placeholder {
   -webkit-line-clamp: 4;
   overflow: hidden;
 }
-.question.cut + .link {
+.question + .link {
   margin-top: 0.5rem;
   color: var(--ink-2);
 }
@@ -1185,6 +1192,11 @@ summary {
 }
 .map a:focus-visible {
   outline: none;
+}
+.map a:focus-visible circle:not(.target) {
+  stroke: var(--ink);
+  stroke-width: 6;
+  paint-order: stroke;
 }
 .map-label {
   display: flex;

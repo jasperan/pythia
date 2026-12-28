@@ -131,7 +131,12 @@ export async function checkHealth() {
   );
 }
 
-addEventListener("hashchange", navigate);
+addEventListener("hashchange", () => {
+  navigate();
+  // The link that was followed may be gone. Without this the keyboard starts again at the top, and
+  // a screen reader does not notice that the page changed.
+  if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
+});
 addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) {
