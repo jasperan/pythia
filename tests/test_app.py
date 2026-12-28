@@ -6,6 +6,7 @@ import oracledb
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from pythia.config import PythiaConfig
@@ -211,3 +212,16 @@ def test_oracle_errors_are_a_503_with_a_reason(app, client):
     response = client.get("/stats")
     assert response.status_code == 503
     assert response.json() == {"detail": "Oracle is not reachable right now."}
+
+
+def test_a_continued_run_goes_by_its_question_not_its_slug(client, app):
+    app.state.mock_cache.get_research_by_slug = AsyncMock(return_value={"query": "Is rice safe?"})
+    started = []
+
+    def start(self, label, events):
+        started.append(label)
+        raise HTTPException(418)
+
+    with patch("pythia.server.app.RunRegistry.start", start):
+        client.post("/research/continue/safe-rice", json={"background": True})
+    assert started == ["Is rice safe?"]

@@ -221,9 +221,13 @@ def create_app(config: PythiaConfig) -> FastAPI:
     @app.post("/research/continue/{slug}")
     async def continue_research(slug: str, req: ContinueRequest):
         """Look for what a stored session missed."""
+        label = req.focus
+        if not label:
+            stored = await cache.get_research_by_slug(slug)
+            label = stored["query"] if stored else slug
         agent = make_agent(req.max_rounds)
         events = agent.continue_research(slug, focus=req.focus, model_override=req.model)
-        return respond(req.focus or f"Continue {slug}", events, req)
+        return respond(label, events, req)
 
     @app.post("/research/refine/{slug}")
     async def refine_research(slug: str, req: RefineRequest):

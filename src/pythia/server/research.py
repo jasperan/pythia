@@ -120,11 +120,16 @@ def _status(message: str) -> ResearchEvent:
     return ResearchEvent(ResearchEventType.STATUS, {"message": message})
 
 
+def _plain(text: str) -> str:
+    """Without the *emphasis* a model adds even where it is shown and searched for as typed."""
+    return re.sub(r"(?<!\w)(\*\*|\*|`)(\S(?:[^*`]*\S)?)\1(?!\w)", r"\2", text).strip()
+
+
 def _strings(value: object, limit: int) -> list[str]:
     """Coerce a model's list of questions to clean strings."""
     if not isinstance(value, list):
         return []
-    return [item.strip() for item in value if isinstance(item, str) and item.strip()][:limit]
+    return [_plain(item) for item in value if isinstance(item, str) and item.strip()][:limit]
 
 
 class ResearchFailed(RuntimeError):
@@ -411,7 +416,7 @@ class ResearchAgent:
             return {
                 "sufficient": bool(data.get("sufficient", False)),
                 "gaps": _strings(data.get("gaps"), limit),
-                "reasoning": str(data.get("reasoning", "")),
+                "reasoning": _plain(str(data.get("reasoning", ""))),
                 "degraded": False,
             }
         except Exception as e:
@@ -442,7 +447,7 @@ class ResearchAgent:
             status = data.get("status")
             return {
                 "status": status if status in {"COMPLETE", "INCOMPLETE", "STUCK"} else "STUCK",
-                "reasoning": str(data.get("reasoning", "")),
+                "reasoning": _plain(str(data.get("reasoning", ""))),
                 "follow_up_queries": _strings(data.get("follow_up_queries"), limit),
                 "degraded": False,
             }

@@ -7,7 +7,12 @@ import pytest
 from unittest.mock import AsyncMock
 
 from pythia.config import ResearchConfig
-from pythia.server.research import ResearchAgent, ResearchEventType, ResearchFailed
+from pythia.server.research import (
+    ResearchAgent,
+    ResearchEventType,
+    ResearchFailed,
+    _strings,
+)
 from pythia.server.searxng import SearchResult
 
 
@@ -908,3 +913,8 @@ async def test_a_report_resting_on_few_searches_says_so():
     # The database is down as well, and whoever is reading has to know
     assert events[ResearchEventType.DONE]["stored"] is False
     assert events[ResearchEventType.REPORT]["content"]
+
+
+def test_emphasis_is_taken_out_of_questions():
+    questions = ["Does *Bacillus cereus* survive **165 °F**?", "What is 2*3*4 in `C`?"]
+    assert _strings(questions, 4) == ["Does Bacillus cereus survive 165 °F?", "What is 2*3*4 in C?"]
