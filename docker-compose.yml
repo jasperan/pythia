@@ -1,34 +1,87 @@
+# docker compose up -d                 Oracle and SearXNG, for running Pythia from a checkout
+# docker compose --profile app up -d   everything, including Pythia and Ollama
+#
+# Add `-f docker-compose.yml -f docker-compose.gpu.yml` to give Ollama an NVIDIA GPU.
+# Secrets come from .env, which ./install.sh writes. Every port is published on loopback only.
+
 services:
   oracle:
-    image: container-registry.oracle.com/database/free:latest-lite
+    image: container-registry.oracle.com/database/free:23.26.0.0-lite
     container_name: pythia-oracle
     ports:
       - "127.0.0.1:1523:1521"
     environment:
-      - ORACLE_PWD=${PYTHIA_ORACLE_PASSWORD:?Set PYTHIA_ORACLE_PASSWORD}
+      PYTHIA_ORACLE_PASSWORD: ${PYTHIA_ORACLE_PASSWORD:?Run ./install.sh, or set it in .env}
     volumes:
       - oracle-data:/opt/oracle/oradata
+      - ./docker/oracle:/opt/oracle/scripts/startup:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "echo 'SELECT 1 FROM DUAL;' | sqlplus -s pythia/pythia@localhost:1521/FREEPDB1"]
-      interval: 30s
+      test: ["CMD-SHELL", "echo 'select 1 from dual;' | sqlplus -s -L pythia/\"$$PYTHIA_ORACLE_PASSWORD\"@localhost:1521/FREEPDB1"]
+      interval: 5s
       timeout: 10s
-      retries: 10
-      start_period: 120s
+      retries: 60
+      start_period: 30s
 
   searxng:
-    image: searxng/searxng:latest
+    image: searxng/searxng:2026.12.26-34c191342
     container_name: pythia-searxng
     ports:
       - "127.0.0.1:8889:8080"
     volumes:
-      - ./searxng:/etc/searxng
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
     environment:
-      - SEARXNG_BASE_URL=http://localhost:8889
-      # Overrides server.secret_key in the mounted settings.yml, whose value is a tracked
-      # placeholder. Upstream: "Is overwritten by ${SEARXNG_SECRET}" (searx/settings.yml).
-      - SEARXNG_SECRET=${PYTHIA_SEARXNG_SECRET:?Set PYTHIA_SEARXNG_SECRET}
+      SEARXNG_BASE_URL: http://localhost:8889
+      # Replaces the placeholder in settings.yml
+      SEARXNG_SECRET: ${PYTHIA_SEARXNG_SECRET:?Run ./install.sh, or set it in .env}
+    restart: unless-stopped
+
+  ollama:
+    profiles: [app]
+    image: ollama/ollama:0.40.26
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  model:
+    profiles: [app]
+    image: ollama/ollama:0.40.26
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "${PYTHIA_OLLAMA_MODEL:-qwen3.5:9b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  pythia:
+    profiles: [app]
+    build: .
+    image: ${PYTHIA_IMAGE:-pythia:local}
+    ports:
+      - "127.0.0.1:8900:8900"
+    environment:
+      PYTHIA_ORACLE_DSN: oracle:1521/FREEPDB1
+      PYTHIA_ORACLE_PASSWORD: ${PYTHIA_ORACLE_PASSWORD}
+      PYTHIA_SEARXNG_BASE_URL: http://searxng:8080
+      PYTHIA_OLLAMA_BASE_URL: ${PYTHIA_OLLAMA_BASE_URL:-http://ollama:11434}
+      PYTHIA_OLLAMA_MODEL: ${PYTHIA_OLLAMA_MODEL:-qwen3.5:9b}
+      PYTHIA_SERVER_ALLOWED_HOSTS: ${PYTHIA_SERVER_ALLOWED_HOSTS:-localhost,127.0.0.1}
+    volumes:
+      - research-data:/home/pythia/.pythia
+    depends_on:
+      oracle:
+        condition: service_healthy
+      searxng:
+        condition: service_started
+      model:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   oracle-data:
+  ollama-data:
+  research-data:

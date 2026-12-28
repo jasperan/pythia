@@ -9,8 +9,7 @@ import pytest
 
 from pythia.provenance import ProvenanceRecord
 from pythia.skills import SkillLoader
-from pythia.verification import VerificationResult
-from pythia.workspace import WorkspaceChangelog, generate_slug
+from pythia.workspace import ResearchLog, generate_slug
 
 
 class TestGenerateSlug:
@@ -47,32 +46,15 @@ class TestGenerateSlug:
         assert generate_slug("the a is of for to") == "research"
 
 
-class TestWorkspaceChangelog:
-    @pytest.fixture
-    def tmp_workspace(self):
-        with tempfile.TemporaryDirectory() as td:
-            yield Path(td)
-
-    def test_append_creates_file(self, tmp_workspace):
-        cl = WorkspaceChangelog(tmp_workspace)
-        cl.append_entry("test-topic", "Started research", "Initial query", "in_progress")
-        assert (tmp_workspace / "CHANGELOG.md").exists()
-
-    def test_append_content(self, tmp_workspace):
-        cl = WorkspaceChangelog(tmp_workspace)
-        cl.append_entry("test-topic", "Round 1 complete", "3 findings", "in_progress")
-        content = (tmp_workspace / "CHANGELOG.md").read_text()
-        assert "test-topic" in content
-        assert "Round 1 complete" in content
-        assert "in_progress" in content
-
-    def test_multiple_entries(self, tmp_workspace):
-        cl = WorkspaceChangelog(tmp_workspace)
-        cl.append_entry("slug-a", "First", "", "in_progress")
-        cl.append_entry("slug-b", "Second", "", "completed")
-        content = (tmp_workspace / "CHANGELOG.md").read_text()
-        assert "slug-a" in content
-        assert "slug-b" in content
+class TestResearchLog:
+    def test_appends_without_touching_the_working_directory(self, tmp_path):
+        """The log used to be CHANGELOG.md, so research rewrote the changelog of any project."""
+        log = ResearchLog(tmp_path)
+        log.append("slug-a", "First", "details")
+        log.append("slug-b", "Second")
+        content = (tmp_path / ".pythia/research/LOG.md").read_text()
+        assert content.index("slug-a") < content.index("slug-b")
+        assert [p.name for p in tmp_path.iterdir()] == [".pythia"]
 
 
 class TestProvenanceRecord:
@@ -109,31 +91,6 @@ class TestProvenanceRecord:
         assert d["rounds"] == 1
 
 
-class TestVerificationResult:
-    def test_default(self):
-        v = VerificationResult()
-        assert v.status == "pending"
-
-    def test_to_markdown(self):
-        v = VerificationResult(
-            claims_checked=10,
-            status="pass_with_notes",
-            summary="Minor issues found",
-            issues=[
-                {
-                    "severity": "minor",
-                    "type": "overstated",
-                    "claim": "X is best",
-                    "explanation": "Source says X is good, not best",
-                }
-            ],
-        )
-        md = v.to_markdown()
-        assert "pass_with_notes" in md
-        assert "**Claims checked:** 10" in md
-        assert "overstated" in md
-
-
 class TestSkillLoader:
     @pytest.fixture
     def tmp_skills_dir(self):
@@ -159,6 +116,12 @@ class TestSkillLoader:
         skill = loader.match("Literature review on transformers")
         assert skill is not None
         assert skill.name == "lit-review"
+
+    def test_triggers_match_whole_words(self):
+        loader = SkillLoader()
+        assert loader.match("best html canvas libraries") is None
+        assert loader.match("history of breakfast cereal") is None
+        assert loader.match("canvas vs svg").name == "compare"
 
     def test_no_match(self):
         loader = SkillLoader()

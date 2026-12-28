@@ -128,6 +128,13 @@ class OciGenAIClient:
         """Generate follow-up question suggestions based on query and answer."""
         return await generate_suggestions(self.generate, query, answer, model=model)
 
+    async def warm_up(self) -> None:
+        """Nothing to do: hosted models are always loaded."""
+
+    async def list_models(self) -> list[str]:
+        """The proxy serves whatever model it is asked for, so offer the configured one."""
+        return [self.model]
+
     async def health(self) -> bool:
         """Check if the OCI GenAI proxy is reachable."""
         try:

@@ -1,0 +1,10 @@
+# Lets the bundled Ollama use every NVIDIA GPU. Needs the NVIDIA Container Toolkit.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

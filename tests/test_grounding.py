@@ -1,61 +1,63 @@
 """Tests for answer grounding verification."""
 
+import pytest
+
 from pythia.server.grounding import (
     GroundingResult,
     GroundedClaim,
-    _extract_claims,
-    _word_overlap,
+    extract_claims,
+    word_overlap,
     verify_grounding,
 )
 
 
-def test_extract_claims_basic():
+def testextract_claims_basic():
     text = "LLMs use RLHF for alignment [1]. DPO is an alternative [2]."
-    claims = _extract_claims(text)
+    claims = extract_claims(text)
     assert len(claims) == 2
     assert claims[0].cited_sources == [1]
     assert claims[1].cited_sources == [2]
 
 
-def test_extract_claims_multiple_citations():
+def testextract_claims_multiple_citations():
     text = "Transformers power modern NLP [1][3]. They use attention mechanisms [2]."
-    claims = _extract_claims(text)
+    claims = extract_claims(text)
     assert len(claims) == 2
     assert set(claims[0].cited_sources) == {1, 3}
 
 
-def test_extract_claims_no_citations():
+def testextract_claims_no_citations():
     text = "This has no citations at all."
-    claims = _extract_claims(text)
+    claims = extract_claims(text)
     assert len(claims) == 0
 
 
-def test_extract_claims_skips_short_fragments():
+def testextract_claims_skips_short_fragments():
     text = "Yes [1]. This is a longer claim about neural networks [2]."
-    claims = _extract_claims(text)
+    claims = extract_claims(text)
     # "Yes" is too short (< 10 chars after stripping citation)
     assert len(claims) == 1
     assert claims[0].cited_sources == [2]
 
 
 def test_word_overlap_perfect():
-    overlap = _word_overlap("neural networks training", "neural networks training data")
+    overlap = word_overlap("neural networks training", "neural networks training data")
     assert overlap > 0.8
 
 
 def test_word_overlap_zero():
-    overlap = _word_overlap("quantum computing", "banana recipes cooking")
+    overlap = word_overlap("quantum computing", "banana recipes cooking")
     assert overlap == 0.0
 
 
 def test_word_overlap_partial():
-    overlap = _word_overlap("machine learning algorithms", "machine learning models deep")
+    overlap = word_overlap("machine learning algorithms", "machine learning models deep")
     assert 0.2 < overlap < 0.8
 
 
 def test_word_overlap_ignores_stopwords():
     # "the", "is", "a" are stop words — should be excluded
-    overlap = _word_overlap("the cat is on the mat", "a dog is on a rug")
+    overlap = word_overlap("the cat is on the mat", "a dog is on a rug")
     # Only non-stop words matter: {cat, mat} vs {dog, rug} = 0 overlap
     assert overlap == 0.0
 
@@ -98,7 +100,7 @@ def test_verify_grounding_no_claims():
     answer = "I don't have enough information to answer this question."
     sources = [{"index": 1, "title": "T", "snippet": "some snippet"}]
     result = verify_grounding(answer, sources)
-    assert result.score == 1.0
+    assert result.score == 0.0  # nothing was checked, so nothing is vouched for
     assert result.label == "no-claims"
 
 
@@ -126,3 +128,52 @@ def test_grounding_result_dataclass():
 def test_grounded_claim_dataclass():
     c = GroundedClaim(text="test claim", cited_sources=[1, 2])
     assert c.grounded is False
+
+
+@pytest.mark.parametrize(
+    ("claim", "supported"),
+    [
+        ("The battery lasts 12 hours [1].", True),
+        ("The battery costs 12 dollars [1].", False),
+        ("The battery lasts 40 hours [1].", False),
+        ("The company made 3.5 million units last year [1].", True),
+        ("The company made 3.5 billion units last year [1].", False),
+        ("The battery charges to 80% in 40 minutes [1].", True),
+        ("The battery keeps 40% of its charge after minutes [1].", False),
+    ],
+)
+def test_a_figure_has_to_mean_the_same_thing_in_the_source(claim, supported):
+    page = (
+        "Its battery lasts 12 hours on one charge. The battery charges to 80% in 40 minutes. "
+        "The company made 3.5 million units last year."
+    )
+    result = verify_grounding(claim, [{"index": 1, "title": "", "snippet": page}])
+    assert result.claims[0].grounded is supported
+
+
+def test_words_from_all_over_a_long_page_do_not_add_up():
+    filler = "Unrelated filler sentence about gardening tools. " * 20
+    page = f"Volcanoes erupt. {filler} Teachers strike. {filler} Whales sing. {filler}"
+    source = [{"index": 1, "title": "", "snippet": page}]
+    result = verify_grounding("Volcanoes make teachers sing near whales on strike [1].", source)
+    assert not result.claims[0].grounded
+
+
+def test_offsets_count_the_way_javascript_does():
+    answer = "Rockets 🚀🚀 fly. The moon is far [1]."
+    event = verify_grounding(answer, [{"index": 1, "title": "", "snippet": "moon far"}]).to_event()
+    claim = event["claims"][0]
+    in_javascript = answer.encode("utf-16-le")[claim["start"] * 2 : claim["end"] * 2]
+    assert in_javascript.decode("utf-16-le") == "The moon is far [1]."
+
+
+def test_quotes_read_like_the_page_not_like_its_markup():
+    page = "Pythia was the high priestess at Delphi in central Greece . [ 2 ] She gave oracles [ edit ] ."
+    result = verify_grounding(
+        "The Pythia was the high priestess at Delphi [1].",
+        [{"index": 1, "title": "", "snippet": ""}],
+        {1: page},
+    )
+    assert result.claims[0].quotes[1] == (
+        "Pythia was the high priestess at Delphi in central Greece. She gave oracles."
+    )

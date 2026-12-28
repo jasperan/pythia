@@ -98,7 +98,7 @@ class ResearchScreen(Screen):
                 client.stream(
                     "POST",
                     f"{self._api_base}/research",
-                    json={"query": query, "model": self.config.ollama.model},
+                    json={"query": query, "model": self.config.model},
                 ) as resp,
             ):
                 async for line in resp.aiter_lines():
@@ -162,11 +162,20 @@ class ResearchScreen(Screen):
                             if not sufficient and gaps:
                                 tree.add_gaps(gaps, reasoning=reasoning)
 
+                        elif event_type == "draft_start":
+                            result_card.clear_content()
+
                         elif event_type == "token":
                             result_card.append_token(data.get("content", ""))
 
+                        elif event_type == "report":
+                            # Checks may have rewritten the draft that was streamed.
+                            result_card.set_content(data.get("content", ""))
+
                         elif event_type == "done":
                             activity.stop()
+                            if error := data.get("error"):
+                                result_card.set_content(f"**Error:** {error}")
                             tree.mark_complete()
                             progress.update_progress(
                                 round_num=data.get("rounds_used", current_round),

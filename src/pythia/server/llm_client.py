@@ -17,6 +17,8 @@ class LLMClient(Protocol):
 
     async def close(self) -> None: ...
 
+    async def warm_up(self) -> None: ...
+
     def generate_stream(
         self, system: str, user: str, model: str | None = None
     ) -> AsyncIterator[str]: ...
@@ -33,6 +35,8 @@ class LLMClient(Protocol):
         self, query: str, answer: str, model: str | None = None
     ) -> list[str]: ...
 
+    async def list_models(self) -> list[str]: ...
+
     async def health(self) -> bool: ...
 
 
@@ -43,7 +47,7 @@ def create_llm_client(cfg: PythiaConfig, model_override: str | None = None) -> L
         from pythia.server.ollama import OllamaClient
 
         model = model_override or cfg.ollama.model
-        return OllamaClient(cfg.ollama.base_url, model)
+        return OllamaClient(cfg.ollama.base_url, model, num_ctx=cfg.ollama.num_ctx)
     if backend == "oci-genai":
         from pythia.server.oci_genai import OciGenAIClient
 

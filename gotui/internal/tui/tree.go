@@ -165,8 +165,7 @@ func (s *ResearchState) ApplyEvent(event api.Event) error {
 		if err := event.Decode(&data); err != nil {
 			return err
 		}
-		// A sufficient result ends the loop; only real gaps open a new round,
-		// matching research.py:444.
+		// A sufficient result ends the loop; only real gaps open a new round.
 		if !data.Sufficient && len(data.Gaps) > 0 {
 			s.addRound(data.Gaps, data.Reasoning)
 		}
@@ -176,6 +175,18 @@ func (s *ResearchState) ApplyEvent(event api.Event) error {
 		if err := event.Decode(&data); err != nil {
 			return err
 		}
+		s.appendAnswer(data.Content)
+
+	case "draft_start":
+		// A rejected draft is rewritten from the top.
+		s.answer = &strings.Builder{}
+
+	case "report":
+		var data api.ReportData
+		if err := event.Decode(&data); err != nil {
+			return err
+		}
+		s.answer = &strings.Builder{}
 		s.appendAnswer(data.Content)
 
 	case "verify":

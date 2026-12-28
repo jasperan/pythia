@@ -159,7 +159,23 @@ func (c *Client) stream(ctx context.Context, path string, body any, yield func(E
 		return fmt.Errorf("%s returned %s: %s", path, response.Status,
 			strings.TrimSpace(string(payload)))
 	}
-	return DecodeSSE(response.Body, yield)
+	return DecodeSSE(response.Body, failOnError(yield))
+}
+
+// failOnError turns a run the server gave up on, which it reports in its last event, into an error.
+func failOnError(yield func(Event) error) func(Event) error {
+	return func(event Event) error {
+		if err := yield(event); err != nil {
+			return err
+		}
+		var done struct {
+			Error string `json:"error"`
+		}
+		if event.Type == "done" && event.Decode(&done) == nil && done.Error != "" {
+			return errors.New(done.Error)
+		}
+		return nil
+	}
 }
 
 // DecodeSSE parses a text/event-stream body.

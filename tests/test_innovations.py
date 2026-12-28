@@ -4,9 +4,10 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock
 
-from pythia.server.search import SearchOrchestrator, EventType, _count_citations
+from pythia.server.grounding import cited_indices
+from pythia.server.search import SearchOrchestrator, EventType
 from pythia.server.searxng import SearchResult
-from pythia.server.oracle_cache import CacheEntry
+from pythia.server.oracle_cache import CacheEntry, CacheLookup
 
 
 # --- Innovation 3: Citation density ---
@@ -14,26 +15,26 @@ from pythia.server.oracle_cache import CacheEntry
 
 def test_count_citations_basic():
     text = "LLMs use RLHF [1] and DPO [2] for alignment."
-    assert _count_citations(text) == 2
+    assert len(cited_indices(text)) == 2
 
 
 def test_count_citations_deduplicates():
     text = "RLHF [1] is used widely. As mentioned [1], it works well with [2]."
-    assert _count_citations(text) == 2
+    assert len(cited_indices(text)) == 2
 
 
 def test_count_citations_none():
-    assert _count_citations("No citations here.") == 0
+    assert len(cited_indices("No citations here.")) == 0
 
 
 def test_count_citations_many():
     text = " ".join(f"[{i}]" for i in range(1, 11))
-    assert _count_citations(text) == 10
+    assert len(cited_indices(text)) == 10
 
 
 def test_count_citations_not_confused_by_brackets():
     text = "array[0] = value; see [1] for details."
-    assert _count_citations(text) == 2  # [0] and [1] both match as citation-like
+    assert len(cited_indices(text)) == 2  # [0] and [1] both match as citation-like
 
 
 @pytest.mark.asyncio
@@ -48,7 +49,7 @@ async def test_citation_density_in_done_event():
 
     mock_ollama.generate_stream = fake_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
     mock_searxng = AsyncMock()
@@ -140,7 +141,7 @@ async def test_search_with_rewrite_flag():
 
     mock_ollama.generate_stream = fake_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
     mock_searxng = AsyncMock()
@@ -181,16 +182,23 @@ async def test_parallel_prefetch_cache_hit_cancels_search():
         similarity=0.95,
     )
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(cached, "[0.1]"))
+    mock_cache.lookup = lambda query: lookup(query)
     mock_cache.record_search = AsyncMock()
 
-    search_started = False
+    search_outcome = "never started"
 
     async def slow_search(query):
-        nonlocal search_started
-        search_started = True
-        await asyncio.sleep(10)  # Should get cancelled before this completes
-        return []
+        nonlocal search_outcome
+        try:
+            await asyncio.sleep(10)
+            search_outcome = "completed"
+        except asyncio.CancelledError:
+            search_outcome = "cancelled"
+            raise
+
+    async def lookup(query):
+        await asyncio.sleep(0)  # a real lookup lets the search start meanwhile
+        return CacheLookup(cached, "[0.1]")
 
     mock_searxng = AsyncMock()
     mock_searxng.search = slow_search
@@ -202,8 +210,7 @@ async def test_parallel_prefetch_cache_hit_cancels_search():
 
     done = next(e for e in events if e.event_type == EventType.DONE)
     assert done.data["cache_hit"] is True
-    # The search task was created but should have been cancelled
-    assert search_started is True
+    assert search_outcome == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -218,7 +225,7 @@ async def test_parallel_prefetch_cache_miss_uses_search():
 
     mock_ollama.generate_stream = fake_stream
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1]"))
     mock_cache.store = AsyncMock()
     mock_cache.record_search = AsyncMock()
 
@@ -246,7 +253,7 @@ async def test_parallel_prefetch_search_error_after_cache_miss():
     mock_ollama.model = "test"
     mock_ollama.generate_suggestions = AsyncMock(return_value=[])
     mock_cache = AsyncMock()
-    mock_cache.lookup = AsyncMock(return_value=(None, "[0.1]"))
+    mock_cache.lookup = AsyncMock(return_value=CacheLookup(None, "[0.1]"))
 
     mock_searxng = AsyncMock()
     mock_searxng.search = AsyncMock(side_effect=ConnectionError("SearXNG down"))

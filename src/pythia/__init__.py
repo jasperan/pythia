@@ -1,3 +1,3 @@
-"""Pythia — The Oracle Answers."""
+"""Pythia: self-hosted answers with sources, and research that remembers."""
 
-__version__ = "0.3.0"
+__version__ = "1.0.0"

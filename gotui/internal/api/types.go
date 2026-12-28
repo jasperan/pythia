@@ -119,7 +119,7 @@ type SearchDoneData struct {
 
 // --- research event payloads (research.py ResearchEventType) ---
 
-// RecallData is the payload of a "recall" event (research.py:369).
+// RecallData is the payload of a "recall" event (research.py).
 type RecallData struct {
 	Count    int          `json:"count"`
 	Findings []RecallItem `json:"findings"`
@@ -132,20 +132,20 @@ type RecallItem struct {
 	FromQuery  string  `json:"from_query"`
 }
 
-// PlanData is the payload of a "plan" event (research.py:387).
+// PlanData is the payload of a "plan" event (research.py).
 type PlanData struct {
 	SubQueries []string `json:"sub_queries"`
 	Slug       string   `json:"slug"`
 }
 
-// RoundStartData is the payload of a "round_start" event (research.py:393).
+// RoundStartData is the payload of a "round_start" event (research.py).
 type RoundStartData struct {
 	Round     int `json:"round"`
 	MaxRounds int `json:"max_rounds"`
 	NumQuery  int `json:"num_queries"`
 }
 
-// FindingData is the payload of a "finding" event (research.py:411).
+// FindingData is the payload of a "finding" event (research.py).
 type FindingData struct {
 	SubQuery       string `json:"sub_query"`
 	SummaryPreview string `json:"summary_preview"`
@@ -155,14 +155,14 @@ type FindingData struct {
 	Error          string `json:"error"`
 }
 
-// GapAnalysisData is the payload of a "gap_analysis" event (research.py:442).
+// GapAnalysisData is the payload of a "gap_analysis" event (research.py).
 type GapAnalysisData struct {
 	Sufficient bool     `json:"sufficient"`
 	Gaps       []string `json:"gaps"`
 	Reasoning  string   `json:"reasoning"`
 }
 
-// EvolutionData is the payload of an "evolution" event (research.py:468).
+// EvolutionData is the payload of an "evolution" event (research.py).
 type EvolutionData struct {
 	Changes  []EvolutionChange `json:"changes"`
 	Degraded bool              `json:"degraded"`
@@ -176,7 +176,12 @@ type EvolutionChange struct {
 	Explanation string `json:"explanation"`
 }
 
-// ResearchDoneData is the payload of a research "done" event (research.py:634).
+// ReportData is the payload of a "report" event: the final text, after every correction.
+type ReportData struct {
+	Content string `json:"content"`
+}
+
+// ResearchDoneData is the payload of a research "done" event (research.py).
 type ResearchDoneData struct {
 	RoundsUsed         int    `json:"rounds_used"`
 	TotalFindings      int    `json:"total_findings"`

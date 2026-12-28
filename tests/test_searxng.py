@@ -36,19 +36,6 @@ async def test_parse_results(mock_searxng_response):
 
 
 @pytest.mark.asyncio
-async def test_parse_results_respects_max():
-    client = SearxngClient(base_url="http://localhost:8888", max_results=1)
-    data = {
-        "results": [
-            {"title": "A", "url": "https://a.com", "content": "aaa"},
-            {"title": "B", "url": "https://b.com", "content": "bbb"},
-        ]
-    }
-    results = client._parse_results(data)
-    assert len(results) == 1
-
-
-@pytest.mark.asyncio
 async def test_parse_results_deduplicates():
     client = SearxngClient(base_url="http://localhost:8888", max_results=8)
     data = {

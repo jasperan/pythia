@@ -108,14 +108,14 @@ class SearchScreen(Screen):
                 resp = await client.get(f"{self._api_base}/health")
                 data = resp.json()
                 status.update_status(
-                    model=self.config.ollama.model,
+                    model=self.config.model,
                     oracle_ok=data.get("oracle", False),
                     searxng_ok=data.get("searxng", False),
                     cache_size=data.get("cache_size", 0),
                 )
         except Exception:
             status.update_status(
-                model=self.config.ollama.model, oracle_ok=False, searxng_ok=False, cache_size=0
+                model=self.config.model, oracle_ok=False, searxng_ok=False, cache_size=0
             )
 
     async def on_search_input_submitted(self, event: SearchInput.Submitted) -> None:
@@ -181,7 +181,7 @@ class SearchScreen(Screen):
         full_answer_tokens = []
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
-                req_body: dict = {"query": query, "model": self.config.ollama.model}
+                req_body: dict = {"query": query, "model": self.config.model}
                 if deep:
                     req_body["deep"] = True
                 # Send conversation history for multi-turn context
@@ -218,6 +218,9 @@ class SearchScreen(Screen):
                                 )
                             elif event_type == "done":
                                 activity.stop()
+                                if error := data.get("error"):
+                                    result_card.set_content(f"**Error:** {error}")
+                                    continue
                                 if data.get("cache_hit"):
                                     cache_badge.show_cache_hit(
                                         data.get("similarity", 0), data.get("response_time_ms", 0)
@@ -277,7 +280,7 @@ class SearchScreen(Screen):
         elif cmd == "/model":
             if len(parts) > 1:
                 new_model = parts[1].strip()
-                self.config.ollama.model = new_model
+                self.config.use_model(new_model)
                 with contextlib.suppress(Exception):
                     self.query_one(PythiaStatusBar).update_status(model=new_model)
                 result_card.set_content(f"Model switched to **{new_model}**")

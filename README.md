@@ -1,666 +1,177 @@
-# Pythia
+<h1 align="center">Pythia</h1>
 
-## The research desk
+<p align="center">
+  Self-hosted answers from the web, with every source beside the sentence it backs up.<br>
+  Runs on your own hardware with a local model. No accounts, no API keys, no telemetry.
+</p>
 
-An amber and forest terminal interface with a compact masthead, framed research notes, and a prominent question input. Theme switching, streaming results, research navigation, and keyboard controls remain available.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-is-different">What is different</a> ·
+  <a href="#measured">Measured</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-![Pythia's research desk: amber typography, structured field notes, and a keyboard-first search input](docs/screenshots/research-desk.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/answer-dark.webp">
+  <img src="docs/images/answer-light.webp" alt="An answer in Pythia. Each cited source sits in the margin, level with the sentence that cites it.">
+</picture>
 
-This is the running Textual interface with illustrative research content, captured without connecting to search or model services. Regenerate the source SVG with `.venv/bin/python scripts/capture_visual_showcase.py`.
+## Quick start
 
-<div align="center">
-
-**[View Interactive Presentation](docs/slides/presentation.html)** | Animated overview of the project
-
-</div>
-
-<table>
-<tr>
-<td><img src="docs/slides/slide-01.png" alt="Title" width="400"/></td>
-<td><img src="docs/slides/slide-02.png" alt="Overview" width="400"/></td>
-</tr>
-<tr>
-<td><img src="docs/slides/slide-03.png" alt="Architecture" width="400"/></td>
-<td><img src="docs/slides/slide-04.png" alt="Features" width="400"/></td>
-</tr>
-<tr>
-<td><img src="docs/slides/slide-05.png" alt="Tech Stack" width="400"/></td>
-<td><img src="docs/slides/slide-06.png" alt="Getting Started" width="400"/></td>
-</tr>
-</table>
-
-**Self-hosted AI search engine with autonomous deep research**: a local Perplexity + Deep Research replacement combining SearXNG (free, unlimited web search), Ollama (local LLM inference), and Oracle AI Vector Search (semantic caching and knowledge accumulation).
-
-Named after the priestess at the Oracle of Delphi who answered questions (a double meaning with Oracle Database as the backend).
-
-## Screenshots
-
-The captures below document the earlier interface; the research desk above shows the current default theme.
-
-### Search Screen
-Streaming answers with source citations, semantic cache hits, and result scrollback.
-
-![Search Screen](docs/screenshots/search.svg)
-
-### Research Theater
-Live visualization of the multi-round research agent. The tree (left) shows rounds, sub-queries, and findings updating in real-time as the agent thinks. The report streams on the right.
-
-![Research Screen](docs/screenshots/research.svg)
-
-### History Screen
-Browse, filter, and re-run past queries. Visual markers distinguish cache hits, web searches, and research sessions.
-
-![History Screen](docs/screenshots/history.svg)
-
-### Dashboard
-Cache stats, response time sparklines, model picker, and cache management.
-
-![Dashboard Screen](docs/screenshots/dashboard.svg)
-
-## Features
-
-### Single-Shot Search
-Ask a question, get a cited answer instantly, cached semantically so similar future queries return in milliseconds.
-
-- **Semantic cache**: Oracle AI Vector Search finds similar past queries (cosine similarity >= 0.85) and returns cached answers instantly
-- **Freshness-aware caching**: cached answers never go stale for time-sensitive queries. Set `oracle.cache_max_age_hours` (e.g. `2`); queries about `latest`/`news`/`2026 prices`/`release` automatically bypass entries older than the limit and re-search the web
-- **Real-time streaming**: tokens appear as they're generated via SSE
-- **Source citations**: inline `[1]`, `[2]` citations from web results
-- **Deep scraping**: Scrapling scrapes full page content instead of snippets
-
-### Deep Research (NEW)
-Autonomous multi-step research agent that iteratively searches, analyzes gaps, and synthesizes comprehensive reports, like Perplexity Deep Research or Google Deep Research, but fully self-hosted.
-
-```
-pythia research "What are the tradeoffs between RISC-V and ARM for edge AI?"
-```
-
-**How it works:**
-
-1. **Decompose**: LLM breaks the question into 3-5 focused sub-queries
-2. **Search & Scrape**: each sub-query searched in parallel via SearXNG, top results scraped for full content
-3. **Summarize**: LLM extracts key findings from each sub-query's results
-4. **Analyze Gaps**: LLM reviews all findings and identifies what's still missing
-5. **Iterate**: generates follow-up searches autonomously (up to configurable max rounds)
-6. **Recall**: Oracle vector search finds related findings from *past* research sessions
-7. **Synthesize**: produces a structured, cited research report with sections
-
-**The knowledge accumulation advantage:** Every research session stores individual findings as embeddings in Oracle. Over time, your Pythia instance builds a personal knowledge base. When you research "RISC-V for edge AI" next month, it recalls relevant fragments from your previous research on "ARM vs x86 power efficiency". No stateless search engine can do this.
-
-**Knowledge evolution detection:** When a research session recalls findings from *past* sessions, Pythia compares them against the new findings and surfaces how your understanding changed — `contradiction` (new evidence conflicts with old), `update` (new evidence refines old), or `confirmation` (old findings still hold). The result is a **"What changed since your last research"** section in the report, an `evolution` SSE event, and a **Knowledge Evolution** section in the corpus file. Set `research.evolution_check: false` in `pythia.yaml` to disable.
-
-### Full-Screen TUI
-Multi-screen terminal interface built with Textual. 4 screens (Search, Research, History, Dashboard), command palette, 4 themes, global keybindings. See [screenshots above](#screenshots).
-
-### Programmatic CLI
-Machine-friendly JSON output for scripting and pipelines:
-- `pythia query`: single-shot search, returns JSON
-- `pythia research`: deep research, returns structured report
-- `pythia embed`: generate embeddings (single or batch)
-
-### API Server
-FastAPI server with SSE streaming for integration into other applications.
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────┐
-│  Pythia TUI (Textual)                                │
-│  Search results + AI answer + citations              │
-│  Service Status: API | Oracle | SearXNG              │
-└──────────────┬───────────────────────────────────────┘
-               │ HTTP (localhost:8900)
-┌──────────────▼───────────────────────────────────────┐
-│  Pythia API Server (FastAPI)                         │
-│  POST /search    → SSE single-shot search            │
-│  POST /research  → SSE deep research                 │
-│  POST /embed     → embedding generation              │
-│  GET  /health, /history, /stats                      │
-│  DELETE /cache                                       │
-└───┬──────────┬──────────────┬────────────────────────┘
-    │          │              │
-    ▼          ▼              ▼
- SearXNG    Ollama      Oracle DB 26ai
- :8889      :11434     :1523/FREEPDB1
- (Docker)   (local)    (Vector Search + stored embeddings)
-```
-
-### Search Flow (Single-Shot)
-
-1. **Parallel prefetch**: cache lookup and SearXNG web search fire concurrently
-2. **Cache HIT** (similarity >= 0.85): cancel web search, return cached answer instantly
-3. **Cache MISS**: web search is already running; synthesize via Ollama with citations, store in Oracle (reuses the embedding from the cache check)
-4. **Stream response**: tokens via SSE in real-time, with citation density metric in the DONE event
-
-### Research Flow (Deep Research)
-
-```
-ResearchAgent
-  ├── recall_knowledge()     → vector search Oracle for related past findings
-  ├── plan_research()        → LLM decomposes into sub-queries
-  │
-  │  ┌─── Round 1..N ──────────────────────────────┐
-  │  │  execute_round()      → parallel SearXNG search + scrape
-  │  │  summarize_findings() → LLM extracts key findings per sub-query
-  │  │  analyze_gaps()       → LLM identifies missing information
-  │  │  generate_follow_ups  → new sub-queries for next round
-  │  └─────────────────────────────────────────────┘
-  │
-  └── synthesize_report()    → structured markdown report with citations
-```
-
-### Oracle Storage Schema
-
-| Table | Purpose |
-|-------|---------|
-| `pythia_cache` | Semantic search cache (query + embedding + answer + sources) |
-| `pythia_history` | Search history with timing and cache hit stats |
-| `pythia_research` | Research sessions (query + report + metadata) |
-| `pythia_findings` | Individual research findings with embeddings for cross-session recall |
-| `pythia_stats` | Analytics view (hit rate, avg response time, active days) |
-
-## Prerequisites
-
-- **Python 3.12+**
-- **Docker** (for Oracle 26ai Free and SearXNG containers)
-- **Ollama** installed and running locally
-- **Conda** (recommended for environment isolation)
-
-## Quick Start
-
-<!-- one-command-install -->
-> **One-command bootstrap**: clone the repo and install Python dependencies in a single step:
->
-> ```bash
-> curl -fsSL https://raw.githubusercontent.com/jasperan/pythia/master/install.sh | bash
-> ```
->
-> This does **not** start Docker, create the Oracle user/schema, or pull the Ollama model.
-> Continue with the infrastructure and runtime steps below.
->
-> <details><summary>Advanced options</summary>
->
-> Override install location:
-> ```bash
-> PROJECT_DIR=/opt/myapp curl -fsSL https://raw.githubusercontent.com/jasperan/pythia/master/install.sh | bash
-> ```
->
-> Or install manually:
-> ```bash
-> git clone https://github.com/jasperan/pythia.git
-> cd pythia
-> # See below for setup instructions
-> ```
-> </details>
-
-
-### 1. Create conda environment
+You need Docker, 25 GB of disk, 8 GB of memory, and an NVIDIA GPU with 8 GB. Without a GPU it needs
+16 GB of memory, and an answer takes minutes instead of seconds. A smaller model helps there:
+`PYTHIA_OLLAMA_MODEL=qwen3.5:4b ./install.sh`.
 
 ```bash
-conda create -n pythia python=3.12 -y
-conda activate pythia
+git clone https://github.com/jasperan/pythia.git
+cd pythia
+./install.sh
 ```
 
-### 2. Install Pythia
+Then open <http://localhost:8900>. The first start downloads a language model, a search engine and a
+database, so give it a while. Everything listens on your own machine only.
+
+Already running Ollama? `./install.sh --dev` starts only the search engine and the database in Docker,
+and installs Pythia next to your Ollama with [uv](https://docs.astral.sh/uv/).
+
+## What is different
+
+**You can check it at a glance.** Sources sit in the margin next to the sentences that cite them, not
+in a list you have to match up by number. Point at a citation to see the passage it rests on, or tap it
+on a phone. Follow it, and the page opens scrolled to that passage. A sentence whose words or figures
+cannot be found in its source is underlined, and the note says what is missing.
+
+**It remembers, and knows when it should not.** Ask something again in other words and the answer
+comes from memory in under a second. Most semantic caches decide that by similarity alone,
+which is how the fall of the Roman Republic gets served as the fall of the Roman Empire. Pythia
+compares numbers, negations and opposites, then asks the language model whether both questions want
+the same answer. When it declines a close match, it says which one and why, and offers it to you.
+
+<img src="docs/images/near-miss.webp" alt="Asked about the Roman Empire, Pythia declines what it remembers about the Roman Republic, says so, and answers from the web">
+
+**Research builds on research.** In research mode it splits the question up, searches and reads in
+rounds until it sees no gaps, and writes a report. Sentences that do not match their source get a
+second look and are corrected or removed. If most searches came back empty, the report says that
+first. The findings are stored. Later research
+recalls the related ones and points out what has changed since. A run belongs to the server, so
+closing the tab does not stop it.
+
+<img src="docs/images/report.webp" alt="A research report with contents on the left and sources in the margin">
+
+**You can see what it knows.** The memory page maps every stored answer and finding by meaning.
+
+<img src="docs/images/memory.webp" alt="A map of stored questions, with related ones close together">
+
+## Other ways in
 
 ```bash
-cd ~/git/pythia
-pip install -e ".[dev]"
+pythia ask "How do heat pumps work in the cold?"   # an answer in the terminal
+pythia query "..." | jq .answer                    # the same as JSON, for scripts
+pythia research "RISC-V versus ARM for edge AI"    # a full report as JSON
+pythia search                                      # full-screen terminal interface
+pythia doctor                                      # what is not working, and how to fix it
 ```
 
-### 3. Start infrastructure
+The server speaks plain HTTP with server-sent events:
 
 ```bash
-# Start Oracle 26ai Free + SearXNG containers
-docker compose up -d
-
-# Wait for Oracle to be ready (~2 minutes on first start)
-docker compose logs -f oracle  # wait for "DATABASE IS READY TO USE"
-
-# Pull Ollama model for answer synthesis
-ollama pull qwen3.5:9b
+curl -N localhost:8900/search -H 'content-type: application/json' -d '{"query": "Who built the Parthenon?"}'
 ```
 
-### 4. Set up Oracle schema
+Interactive API documentation is at <http://localhost:8900/docs>. There is also a second terminal
+client written in Go in [`gotui/`](gotui/README.md).
 
-```bash
-# Connect as ADMIN inside the Oracle container
-docker exec -it pythia-oracle bash -lc "sqlplus admin/Welcome12345*@localhost:1521/FREEPDB1"
+## Measured
+
+With `qwen3.5:9b` on an NVIDIA A10 that was busy with other work. The scripts are in
+[`evals/`](evals/).
+
+**Are the answers right?** 50 questions from OpenAI's
+[SimpleQA](https://openai.com/index/introducing-simpleqa/), which collects facts that models tend to
+get wrong. Copies of the test were kept out of the search results. The model did the marking, and we
+read all 50 marks: one was too kind and one too harsh.
+
+| | Correct | Wrong | Says it found nothing |
+|---|---:|---:|---:|
+| `qwen3.5:9b` alone | 4% | 96% | 0% |
+| **With Pythia** | **74%** | **16%** | **10%** |
+
+**Does memory answer the wrong question?** 200 question pairs by an author who had not seen the
+rules, and never used to improve them. Only pairs that mean the same should be served from memory.
+
+| Share served from memory | Means the same | Another number or version | Opposite meaning | Another name | Another intent |
+|---|---:|---:|---:|---:|---:|
+| Cosine similarity ≥ 0.85, a common setting | 60% | 60% | 68% | 30% | 2% |
+| **Pythia** | **75%** | **0%** | **0%** | **0%** | **0%** |
+
+A rephrasing it does not recognise costs one web search. The categories have 40 pairs each, so 0%
+means rare, not never. The smaller `qwen3.5:4b` gets 70% and the same zeros.
+
+**Does the citation check work?** Partly, and it helps to know how far. Of 234 cited sentences in 30
+answers, 88% pass. Swap a figure for another one from the same page, and 21% still do. It compares
+words and figures, not meaning: a sentence that uses the right words to say the wrong thing passes.
+
+**How fast is it?** An answer from the web starts after about 6 seconds and is complete after 16. The
+same question again takes under 0.1 seconds, a rephrased one under a second. Research takes 7 to 9 minutes.
+
+## How it works
+
+```mermaid
+flowchart LR
+  Q[Question] --> M{Same question<br>in memory?}
+  M -- yes --> A[Answer]
+  M -- no --> S[SearXNG] --> F[Drop unrelated<br>results] --> L[Local model<br>writes and cites] --> C[Check every<br>citation] --> A
+  A -. stored .-> O[(Oracle AI Database)]
+  O -.-> M
 ```
 
-```sql
-CREATE USER pythia IDENTIFIED BY pythia;
-GRANT CONNECT, RESOURCE, UNLIMITED TABLESPACE, DB_DEVELOPER_ROLE TO pythia;
-GRANT CREATE MINING MODEL TO pythia;
-```
+- [SearXNG](https://github.com/searxng/searxng) queries public search engines without an API key.
+- [Ollama](https://ollama.com) runs the model. OCI Generative AI works too, see
+  [`oci-genai/`](oci-genai/README.md).
+- [Oracle AI Database Free](https://www.oracle.com/database/free/) holds answers, findings and their
+  vectors in one place, so a lookup is one SQL query. If it is down, Pythia still answers but does
+  not remember.
+- `all-MiniLM-L6-v2`, a small embedding model on the CPU, finds similar questions and ranks search
+  results. The language model has the last word on whether two questions are the same.
 
-Then connect as the `pythia` user and run the schema:
-
-```bash
-docker exec -i pythia-oracle bash -lc "sqlplus pythia/pythia@localhost:1521/FREEPDB1" < setup_schema.sql
-```
-
-#### Embedding model note
-
-Pythia's default runtime path generates embeddings in Python with
-`sentence-transformers` (`all-MiniLM-L6-v2`) and stores them in Oracle via
-`TO_VECTOR(...)`. You do **not** need to load a custom ONNX model to use the
-CLI, API, or TUI.
-
-If you want to experiment with Oracle-side `VECTOR_EMBEDDING()` later, see the
-optional example comments in `setup_schema.sql`.
-
-### 5. Run Pythia
-
-```bash
-# Launch the TUI (auto-starts API server, Oracle, SearXNG)
-pythia search
-```
-
-### Running with OCI GenAI (Grok 4)
-
-Pythia can use OCI Generative AI as an alternative to Ollama for LLM synthesis. This runs a local Python sidecar proxy that bridges OCI authentication to an OpenAI-compatible HTTP endpoint. The default OCI model is `xai.grok-4`.
-
-1. Set your OCI environment:
-   ```bash
-   export OCI_PROFILE=DEFAULT
-   export OCI_REGION=us-chicago-1
-   export OCI_COMPARTMENT_ID=ocid1.compartment.oc1..your-ocid
-   export OCI_PROXY_API_KEY="$(python - <<'PY'
-import secrets
-print(secrets.token_urlsafe(32))
-PY
-)"
-   ```
-
-2. Start the proxy in a separate shell:
-   ```bash
-   cd oci-genai
-   pip install -r requirements.txt
-   python proxy.py
-   # Proxy listens at http://localhost:9999/v1
-   ```
-
-3. Either configure `pythia.yaml`:
-   ```yaml
-   backend: oci-genai
-
-   oci_genai:
-     base_url: "http://localhost:9999/v1"
-     model: "xai.grok-4"
-     api_key: "same-value-as-OCI_PROXY_API_KEY"  # pragma: allowlist secret
-     timeout_read: 180
-   ```
-
-4. Or pass `--backend` on any command:
-   ```bash
-   pythia query "What is RLHF?" --backend oci-genai
-   pythia research "RISC-V vs ARM for edge AI" --backend oci-genai
-   pythia serve --backend oci-genai
-   ```
-
-See [`oci-genai/README.md`](oci-genai/README.md) for the full model table, credential setup, and proxy internals.
-
-## TUI Guide
-
-### Launching
-
-```bash
-pythia search                          # Launch TUI with auto-start
-pythia search --model llama3.3:70b     # Override LLM model
-pythia search --no-auto-start          # Connect to existing server
-```
-
-### Screens
-
-Switch screens with number keys `1`-`4` or the command palette (`Ctrl+P`).
-
-| Key | Screen | What it does |
-|-----|--------|--------------|
-| `1` | **Search** | Ask questions, get cited answers. Results stack as you search (scrollback). |
-| `2` | **Research** | Deep multi-round research. Live tree shows rounds, sub-queries, findings as the agent thinks. |
-| `3` | **History** | Browse all past queries. Filter by type, fuzzy search, re-run or send to research. |
-| `4` | **Dashboard** | Cache stats, response time sparklines, model picker, deep search toggle, cache management. |
-
-### Keybindings
-
-| Key | Action |
-|-----|--------|
-| `Ctrl+P` | Command palette (all actions searchable) |
-| `1`-`4` | Switch screens |
-| `Ctrl+D` | Toggle deep search mode |
-| `Ctrl+T` | Cycle theme (dark, light) |
-| `Ctrl+L` | Clear current results |
-| `Ctrl+E` | Export search history as markdown |
-| `Ctrl+C` x2 | Quit (double-tap) |
-
-### Search Prefixes
-
-Type these in the search bar on any screen:
-
-| Prefix | Action |
-|--------|--------|
-| (plain text) | Normal search |
-| `!! query` | Deep search (scrapes full page content from top results) |
-| `?? query` | Research mode (switches to Research screen, runs multi-round research) |
-
-### History Screen Controls
-
-| Key | Action |
-|-----|--------|
-| `j`/`k` or `↑`/`↓` | Navigate entries |
-| `Enter` | Re-run selected query on Search screen |
-| `r` | Send selected query to Research screen |
-| `/` | Focus the text filter |
-
-### Themes
-
-2 built-in themes, cycle with `Ctrl+T`:
-- **dark** (default): amber accent on warm graphite, for the research desk at night
-- **light**: amber ink on warm paper
-
-Set a default theme in `pythia.yaml`:
-```yaml
-tui:
-  theme: "light"
-```
-
-### Slash Commands
-
-| Command | Action |
-|---------|--------|
-| `/history` | Switch to History screen |
-| `/stats` | Switch to Dashboard screen |
-| `/model <name>` | Switch Ollama model (e.g., `/model llama3.3:70b`) |
-| `/cache clear` | Purge Oracle cache |
-| `/clear` | Clear results |
-| `/help` | Show available commands |
-
-## CLI Commands
-
-### `pythia query`: Single-Shot Search (JSON)
-
-```bash
-pythia query "What is RLHF?"                    # Flat JSON output
-pythia query "What is RLHF?" --stream            # NDJSON event stream
-pythia query "What is RLHF?" --deep              # Scrape full page content
-pythia query "What is RLHF?" --no-cache          # Skip cache
-pythia query "What is RLHF?" --embed             # Include embedding in output
-echo "What is RLHF?" | pythia query              # Pipe via stdin
-```
-
-### `pythia research`: Deep Research (JSON)
-
-```bash
-pythia research "RISC-V vs ARM for edge AI"                  # Flat JSON report
-pythia research "RISC-V vs ARM for edge AI" --stream         # NDJSON events
-pythia research "RISC-V vs ARM for edge AI" --max-rounds 10  # Run up to 10 rounds
-pythia research "RISC-V vs ARM" --model llama3.3:70b         # Override model
-```
-
-Continue or refine a stored investigation by its slug:
-
-```bash
-pythia research-continue risc-v-vs-arm --focus "new benchmarks" --max-rounds 10
-pythia research-refine risc-v-vs-arm "Focus on power consumption tradeoffs"
-```
-
-**Output (flat mode):**
-```json
-{
-  "query": "RISC-V vs ARM for edge AI",
-  "report": "# Research Report\n\n## Executive Summary\n...",
-  "sub_queries": ["What is RISC-V?", "ARM edge AI performance", ...],
-  "findings": [...],
-  "recalled_findings": [...],
-  "rounds_used": 2,
-  "total_findings": 8,
-  "total_sources": 32,
-  "elapsed_ms": 45000,
-  "corpus_path": ".pythia/research/risc-v-vs-arm/corpus.md"
-}
-```
-
-**Output (stream mode):**
-```
-{"event": "status", "data": {"message": "Searching knowledge base..."}}
-{"event": "recall", "data": {"count": 2, "findings": [...]}}
-{"event": "plan", "data": {"sub_queries": ["...", "..."]}}
-{"event": "round_start", "data": {"round": 1, "max_rounds": 3}}
-{"event": "finding", "data": {"sub_query": "...", "summary_preview": "..."}}
-{"event": "gap_analysis", "data": {"sufficient": false, "gaps": ["..."]}}
-{"event": "round_start", "data": {"round": 2, "max_rounds": 3}}
-{"event": "token", "data": {"content": "# Research Report..."}}
-{"event": "done", "data": {"rounds_used": 2, "total_findings": 8, "elapsed_ms": 45000, "corpus_path": "..."}}
-```
-
-### `pythia autoresearch`: Autonomous Metric Loop
-
-```bash
-pythia autoresearch "improve answer quality" \
-  --benchmark "python benchmark_research.py" \
-  --metric benchmark_time \
-  --direction lower \
-  --file src/pythia/server/research.py \
-  --max-iterations 10
-```
-
-Autoresearch runs a baseline benchmark, asks the configured LLM for exact scoped edits,
-applies them transactionally, keeps only iterations that improve the metric, and records
-iteration evidence in `.autoresearch/session.jsonl`.
-
-### `pythia embed`: Embedding Generation
-
-```bash
-pythia embed "hello world"                        # Single text
-pythia embed --file texts.jsonl                    # Batch from JSONL
-pythia embed "hello world" --store                 # Store in Oracle
-```
-
-### `pythia serve`: API Server Only
-
-```bash
-pythia serve                                       # Default (0.0.0.0:8900)
-pythia serve --host 127.0.0.1 --port 9000          # Custom host/port
-```
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/search` | POST | Single-shot search with SSE streaming |
-| `/research` | POST | Deep research with SSE streaming |
-| `/research/continue/{slug}` | POST | Continue a prior investigation |
-| `/research/refine/{slug}` | POST | Refine a prior investigation with a directive |
-| `/embed` | POST | Generate embedding for text |
-| `/health` | GET | Service status + cache size |
-| `/history` | GET | Recent search history |
-| `/stats` | GET | Cache analytics |
-| `/cache` | DELETE | Clear all cached entries |
-
-### Research SSE Stream Format
-
-```
-event: status
-data: {"message": "Planning research strategy..."}
-
-event: plan
-data: {"sub_queries": ["q1", "q2", "q3"]}
-
-event: round_start
-data: {"round": 1, "max_rounds": 3, "num_queries": 3}
-
-event: finding
-data: {"sub_query": "q1", "summary_preview": "...", "num_sources": 8, "round": 1}
-
-event: gap_analysis
-data: {"sufficient": false, "gaps": ["follow-up question"], "reasoning": "..."}
-
-event: recall
-data: {"count": 2, "findings": [{"sub_query": "...", "similarity": 0.82}]}
-
-event: token
-data: {"content": "# Research Report\n\n"}
-
-event: done
-data: {"rounds_used": 2, "total_findings": 8, "total_sources": 32, "elapsed_ms": 45000}
-```
+The web interface is plain HTML, CSS and JavaScript with no build step, and loads nothing from other
+sites. [The architecture notes](docs/architecture.md) explain the design and its limits.
 
 ## Configuration
 
-Oracle credentials support environment variable overrides: `PYTHIA_ORACLE_DSN`, `PYTHIA_ORACLE_USER`, `PYTHIA_ORACLE_PASSWORD`. Env vars take precedence over `pythia.yaml` values.
+Settings live in [`pythia.yaml`](pythia.yaml). Each can be overridden by an environment variable
+named after its section and key.
 
-```yaml
-server:
-  host: "0.0.0.0"
-  port: 8900
+| Variable | Default | |
+|---|---|---|
+| `PYTHIA_OLLAMA_MODEL` | `qwen3.5:9b` | Any model Ollama can run. Larger ones write better reports. |
+| `PYTHIA_OLLAMA_NUM_CTX` | `16384` | Context window. Research needs at least this much. |
+| `PYTHIA_ORACLE_CACHE_MAX_AGE_HOURS` | `720` | Look things up again after this long. `0` never does. |
+| `PYTHIA_ORACLE_CACHE_MAX_AGE_HOURS_TIMELY` | `24` | The same for questions about news, prices or "latest". |
+| `PYTHIA_ORACLE_CACHE_VERIFY` | `true` | `false` goes back to similarity alone. |
+| `PYTHIA_RESEARCH_MAX_ROUNDS` | `3` | More rounds, longer and deeper research. |
+| `PYTHIA_SERVER_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Host names Pythia answers to. |
 
-backend: "ollama"           # or "oci-genai" to use the OCI proxy
+## Privacy and limits
 
-ollama:
-  base_url: "http://localhost:11434"
-  model: "qwen3.5:9b"
+- Your questions go to the public search engines SearXNG asks, and pages are fetched from your
+  address, presenting themselves as Chrome because many sites turn away anything else. Nothing else
+  leaves your machine.
+- There is no login. Pythia listens on localhost only. To reach it from elsewhere, put a reverse proxy
+  with authentication in front and add its name to `PYTHIA_SERVER_ALLOWED_HOSTS`.
+- Search engines sometimes rate-limit a SearXNG instance, which means fewer results.
+  `pythia doctor` shows which ones are refusing.
+- It searches web pages only. For images, video, or your own files,
+  [Vane](https://github.com/ItzCrazyKns/Vane) is a good choice.
 
-oci_genai:
-  base_url: "http://localhost:9999/v1"
-  model: "xai.grok-4"
-  api_key: "same-value-as-OCI_PROXY_API_KEY"  # pragma: allowlist secret
-  timeout_read: 180
+## The name
 
-searxng:
-  base_url: "http://localhost:8889"
-  max_results: 8
-  categories:
-    - general
-    # Add narrower categories like "science" or "it" only if you want them.
-    # The default "general" mix produces better out-of-the-box results.
-
-oracle:
-  dsn: "localhost:1523/FREEPDB1"
-  user: "pythia"
-  password: "pythia"  # pragma: allowlist secret
-  cache_similarity_threshold: 0.85
-  embedding_model: "ALL_MINILM_L6_V2"
-  cache_max_age_hours: 0     # 0 = unlimited; >0 bypasses stale cache for time-sensitive queries
-
-research:
-  max_rounds: 3              # Max iterative search rounds
-  max_sub_queries: 5         # Max sub-questions per decomposition
-  deep_scrape: true          # Scrape full page content during research
-  recall_threshold: 0.70     # Similarity threshold for cross-session recall
-  evolution_check: true      # Detect contradictions/updates vs. recalled past findings
-
-tui:
-  theme: "dark"
-```
-
-## Development
-
-### Run Tests
-
-```bash
-conda activate pythia
-pytest tests/ -v
-```
-
-### Project Structure
-
-```
-pythia/
-├── pyproject.toml
-├── pythia.yaml                 # Default config
-├── docker-compose.yml          # Oracle 26ai Free + SearXNG
-├── setup_schema.sql            # Oracle DDL (cache, history, research, findings)
-├── searxng/
-│   └── settings.yml            # SearXNG config
-├── src/pythia/
-│   ├── cli.py                  # Typer CLI (serve, search, query, research, embed)
-│   ├── cli_runner.py           # Async runners for CLI commands
-│   ├── config.py               # YAML config loader (Pydantic models)
-│   ├── embeddings.py           # Shared embedding generation (sentence-transformers)
-│   ├── paths.py                # Project-root-anchored path helpers (skills dir, compose file)
-│   ├── scraper.py              # Deep scraping (Scrapling)
-│   ├── services.py             # Service manager (Docker + API server lifecycle)
-│   ├── skills.py               # Research skill definitions and loader
-│   ├── workspace.py            # Slug generation + research changelog
-│   ├── provenance.py           # Provenance records for research sessions
-│   ├── verification.py         # Report claim verification + repair
-│   ├── autoresearch.py         # Autonomous metric-optimization loop
-│   ├── server/
-│   │   ├── app.py              # FastAPI app factory
-│   │   ├── search.py           # SearchOrchestrator (single-shot)
-│   │   ├── research.py         # ResearchAgent (deep research)
-│   │   ├── oracle_cache.py     # Oracle Vector Search cache + research storage
-│   │   ├── searxng.py          # SearXNG client
-│   │   ├── grounding.py        # Answer grounding (claim/source overlap)
-│   │   ├── llm_client.py       # LLM backend protocol + factory (Ollama / OCI GenAI)
-│   │   ├── ollama.py           # Ollama LLM client
-│   │   └── oci_genai.py        # OCI GenAI (OpenAI-compatible) LLM client
-│   └── tui/
-│       ├── app.py              # PythiaApp (multi-screen, keybindings, themes)
-│       ├── commands.py         # Command palette provider
-│       ├── screens/
-│       │   ├── search.py       # Search screen (scrollback, mode prefix)
-│       │   ├── research.py     # Research theater (split-pane, live tree)
-│       │   ├── history.py      # History screen (filterable, re-run)
-│       │   └── dashboard.py    # Dashboard (stats, settings, cache mgmt)
-│       ├── widgets/
-│       │   ├── tab_bar.py      # Screen navigation tabs
-│       │   ├── research_tree.py    # Live research visualization
-│       │   ├── research_progress.py # Round progress bar
-│       │   ├── finding_detail.py   # Research finding view
-│       │   ├── session_divider.py  # Query separator in scrollback
-│       │   ├── history_list.py     # Filterable history list
-│       │   ├── stats_panel.py      # Cache metrics display
-│       │   ├── sparkline_panel.py  # Response time charts
-│       │   ├── settings_panel.py   # Model picker, toggles
-│       │   ├── action_bar.py       # Dashboard action buttons
-│       │   ├── search_input.py     # Search bar with mode label
-│       │   ├── result_card.py      # Streaming markdown answer
-│       │   ├── source_list.py      # Numbered citations
-│       │   ├── cache_badge.py      # Cache hit/miss badge
-│       │   ├── activity_indicator.py # Spinner
-│       │   ├── status_bar.py       # Bottom status bar
-│       │   ├── service_status.py   # Service health dots
-│       │   ├── logo.py            # ASCII banner
-│       │   └── thinking_block.py  # Collapsible thinking indicator
-│       └── themes/
-│           ├── dark.tcss           # Default dark theme
-│           ├── light.tcss          # Light theme
-│           ├── catppuccin-mocha.tcss # Catppuccin Mocha theme
-│           └── nord.tcss           # Nord theme
-└── tests/
-    ├── test_tui_integration.py # Textual app integration tests
-    ├── test_tui_*.py           # Widget unit tests
-    ├── test_app.py             # FastAPI endpoint tests
-    ├── test_battle_hardening.py # Edge cases, failure modes, security
-    ├── test_http_clients.py    # Ollama/SearXNG HTTP client tests
-    ├── test_innovations.py     # Query rewriting, prefetch, citations
-    ├── test_research.py        # Deep research agent tests
-    ├── test_search.py          # Search orchestrator tests
-    ├── test_cli_runner.py      # CLI command tests
-    ├── test_config.py          # Config loader tests
-    ├── test_embeddings.py      # Embedding tests
-    ├── test_ollama.py          # Prompt builder tests
-    ├── test_oracle_cache.py    # Cache tests
-    ├── test_scraper.py         # Scraper tests
-    └── test_searxng.py         # SearXNG client tests
-```
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| CLI | Typer |
-| TUI | Textual, Rich |
-| API Server | FastAPI, uvicorn, SSE-Starlette |
-| Web Search | SearXNG (Docker) |
-| LLM | Ollama (qwen3.5:9b default) |
-| Embeddings | sentence-transformers (all-MiniLM-L6-v2, 384-dim) |
-| Database | Oracle Database 26ai Free (Docker) |
-| Vector Search | Oracle AI Vector Search (COSINE distance) |
-| Deep Scraping | Scrapling |
+The Pythia was the priestess who spoke for the oracle at Delphi. Her answers were famous for sounding
+certain. One of the maxims carved at the temple warned that certainty brings ruin, which is why this one shows its sources.
 
 ## License
 
-MIT
+[MIT](LICENSE). The Commissioner typeface is under the
+[SIL Open Font License](src/pythia/web/static/fonts/OFL.txt).

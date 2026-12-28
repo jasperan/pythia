@@ -7,7 +7,12 @@ import pytest
 from unittest.mock import AsyncMock
 
 from pythia.config import ResearchConfig
-from pythia.server.research import ResearchAgent, ResearchEventType
+from pythia.server.research import (
+    ResearchAgent,
+    ResearchEventType,
+    ResearchFailed,
+    _strings,
+)
 from pythia.server.searxng import SearchResult
 
 
@@ -20,7 +25,6 @@ def _make_agent(
     gap_analysis_sequence=None,
     completeness_return=None,
     verification_sequence=None,
-    repair_return="# Repaired report\n\nOnly source-supported claims remain [1].",
     config_overrides=None,
     summary_failures_before_success=0,
     summary_always_fails=False,
@@ -53,9 +57,7 @@ def _make_agent(
         completeness_return
         or '{"status": "COMPLETE", "reasoning": "Report is thorough.", "follow_up_queries": []}'
     )
-    verification_responses = verification_sequence or [
-        '{"claims_checked": 1, "issues": [], "status": "pass", "summary": "Report is supported."}'
-    ]
+    verification_responses = verification_sequence or ['{"unsupported": []}']
 
     call_count = {"n": 0}
     gap_call_count = {"n": 0}
@@ -63,7 +65,7 @@ def _make_agent(
     verification_call_count = {"n": 0}
 
     async def mock_generate(system, user, json_mode=False, model=None):
-        if json_mode and "verification agent" in system.lower():
+        if json_mode and "you check a research report" in system.lower():
             idx = min(verification_call_count["n"], len(verification_responses) - 1)
             verification_call_count["n"] += 1
             return verification_responses[idx]
@@ -76,8 +78,6 @@ def _make_agent(
             idx = min(gap_call_count["n"], len(gap_responses) - 1)
             gap_call_count["n"] += 1
             return gap_responses[idx]
-        if "repair agent" in system.lower():
-            return repair_return
         if call_count["n"] == 0:
             call_count["n"] += 1
             return generate_responses[0]
@@ -108,11 +108,16 @@ def _make_agent(
     mock_cache.record_search = AsyncMock()
 
     mock_searxng = AsyncMock()
-    results = search_results or [
-        SearchResult(index=1, title="Result 1", url="https://example.com/1", snippet="Snippet 1"),
-        SearchResult(index=2, title="Result 2", url="https://example.com/2", snippet="Snippet 2"),
-    ]
-    mock_searxng.search = AsyncMock(return_value=results)
+    mock_searxng.unresponsive = []
+
+    async def search(query):
+        slug = query.replace(" ", "-")
+        return search_results or [
+            SearchResult(i, f"Result {i}", f"https://example.com/{slug}/{i}", f"Snippet {i}")
+            for i in (1, 2)
+        ]
+
+    mock_searxng.search = AsyncMock(side_effect=search)
 
     cfg = ResearchConfig(**(config_overrides or {"max_rounds": 1, "deep_scrape": False}))
     workspace_dir = Path(tempfile.mkdtemp(prefix="pythia-research-test-"))
@@ -343,59 +348,23 @@ async def test_research_counts_failed_summarization_after_retries():
 
 
 @pytest.mark.asyncio
-async def test_research_repairs_report_after_failed_verification():
-    """Failed verification should trigger one repaired report and re-verification."""
+async def test_research_corrects_the_report_before_storing_it():
     agent, _, _, _ = _make_agent(
+        ollama_stream_tokens=["# Report\n\nResult one content here is proven beyond doubt [1]."],
         verification_sequence=[
-            '{"claims_checked": 1, "issues": [{"claim": "bad", "type": "unsourced", "severity": "major", "explanation": "not in sources"}], "status": "fail", "summary": "Unsupported claim."}',
-            '{"claims_checked": 1, "issues": [], "status": "pass", "summary": "Repaired report is supported."}',
+            '{"unsupported": [{"claim": 1, "why": "No proof given.", "fix": "There is content [1]."}]}'
         ],
-        repair_return="# Repaired report\n\nOnly supported claims remain [N1].",
         config_overrides={"max_rounds": 1, "deep_scrape": False, "max_completeness_checks": 0},
     )
 
-    events = []
-    async for event in agent.research("repair failed verification"):
-        events.append(event)
+    events = [event async for event in agent.research("overclaiming")]
 
-    verify_events = [e for e in events if e.event_type == ResearchEventType.VERIFY]
-    assert [e.data["status"] for e in verify_events] == ["fail", "pass"]
-    assert verify_events[1].data["repaired"] is True
-
+    verify = next(e for e in events if e.event_type == ResearchEventType.VERIFY)
+    assert verify.data["issues"][0]["action"] == "corrected"
+    report = next(e for e in events if e.event_type == ResearchEventType.REPORT)
+    assert report.data == {"content": "# Report\n\nThere is content [1].", "revised": True}
     done = next(e for e in events if e.event_type == ResearchEventType.DONE)
-    assert done.data["verification_status"] == "pass"
-    corpus = Path(done.data["corpus_path"]).read_text()
-    assert "# Repaired report" in corpus
-    assert "Only supported claims remain [1]." in corpus
-    assert "[N1]" not in corpus
-
-
-@pytest.mark.asyncio
-async def test_research_uses_evidence_ledger_when_repair_still_fails():
-    """A failed repair should fall back to a conservative source ledger report."""
-    agent, _, _, _ = _make_agent(
-        verification_sequence=[
-            '{"claims_checked": 1, "issues": [{"claim": "bad", "type": "unsourced", "severity": "major", "explanation": "not in sources"}], "status": "fail", "summary": "Unsupported claim."}',
-            '{"claims_checked": 1, "issues": [{"claim": "still bad", "type": "unsourced", "severity": "major", "explanation": "not in sources"}], "status": "fail", "summary": "Repair still unsupported."}',
-            '{"claims_checked": 1, "issues": [], "status": "pass", "summary": "Evidence ledger is supported."}',
-        ],
-        repair_return="# Uncited repaired report\n\nThis still has no citations.",
-        config_overrides={"max_rounds": 1, "deep_scrape": False, "max_completeness_checks": 0},
-    )
-
-    events = []
-    async for event in agent.research("fallback after failed repair"):
-        events.append(event)
-
-    verify_events = [e for e in events if e.event_type == ResearchEventType.VERIFY]
-    assert [e.data["status"] for e in verify_events] == ["fail", "fail", "pass_with_notes"]
-    assert verify_events[2].data["fallback"] is True
-
-    done = next(e for e in events if e.event_type == ResearchEventType.DONE)
-    assert done.data["verification_status"] == "pass_with_notes"
-    corpus = Path(done.data["corpus_path"]).read_text()
-    assert "# Evidence Ledger Report" in corpus
-    assert "Source excerpts:" in corpus
+    assert "beyond doubt" not in Path(done.data["corpus_path"]).read_text()
 
 
 @pytest.mark.asyncio
@@ -910,3 +879,42 @@ async def test_evolution_disabled_by_config():
     assert done.data["evolution_changes"] == 0
 
     assert not any("historian" in system.lower() for system in seen_systems)
+
+
+async def test_research_without_anything_to_read_fails_instead_of_writing():
+    agent, _, _, searxng = _make_agent(config_overrides={"deep_scrape": False})
+    searxng.search = AsyncMock(return_value=[])
+    searxng.unresponsive = ["brave (too many requests)"]
+
+    events = []
+    with pytest.raises(ResearchFailed, match="brave"):
+        async for event in agent.research("anything"):
+            events.append(event.event_type)
+    assert events.count(ResearchEventType.ROUND_START) == 1
+    assert ResearchEventType.TOKEN not in events
+
+
+async def test_a_report_resting_on_few_searches_says_so():
+    questions = '{"sub_queries": ["a", "b", "c"]}'
+    agent, _, cache, searxng = _make_agent(
+        ollama_generate_return=questions,
+        ollama_stream_tokens=["The one page says content [1]."],
+        config_overrides={"max_rounds": 1, "deep_scrape": False, "max_completeness_checks": 0},
+    )
+    page = SearchResult(1, "T", "https://e.com", "The one page says content")
+    searxng.search = AsyncMock(side_effect=lambda q: [page] if q == "a" else [])
+    searxng.unresponsive = ["brave (too many requests)"]
+    cache.store_research = AsyncMock(side_effect=ConnectionError("no listener"))
+
+    events = {e.event_type: e.data async for e in agent.research("anything")}
+    assert events[ResearchEventType.VERIFY]["status"] == "thin"
+    assert "1 of 3" in events[ResearchEventType.VERIFY]["summary"]
+    assert "brave" in events[ResearchEventType.VERIFY]["summary"]
+    # The database is down as well, and whoever is reading has to know
+    assert events[ResearchEventType.DONE]["stored"] is False
+    assert events[ResearchEventType.REPORT]["content"]
+
+
+def test_emphasis_is_taken_out_of_questions():
+    questions = ["Does *Bacillus cereus* survive **165 °F**?", "What is 2*3*4 in `C`?"]
+    assert _strings(questions, 4) == ["Does Bacillus cereus survive 165 °F?", "What is 2*3*4 in C?"]

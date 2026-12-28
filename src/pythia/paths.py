@@ -1,31 +1,24 @@
-"""Filesystem path helpers anchored to the Pythia project root.
-
-Centralizes the "find the project root" logic that was previously copy-pasted
-as fragile ``Path(__file__).parent.parent.parent.parent`` chains in several
-modules. Resolving from a single, correctly-anchored location avoids the bug
-where modules at different depths produced different (and sometimes wrong)
-roots.
-"""
+"""Filesystem paths: resources shipped inside the package, and the checkout around it."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-# This file lives at <root>/src/pythia/paths.py, so the project root is three
-# parents up. Computed once at import time.
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-
-
-def project_root() -> Path:
-    """Return the Pythia project root directory."""
-    return PROJECT_ROOT
+PACKAGE_ROOT = Path(__file__).resolve().parent
+RESOURCES = PACKAGE_ROOT / "resources"
+WEB_ROOT = PACKAGE_ROOT / "web"
 
 
 def skills_dir() -> Path:
-    """Return the directory holding skill definition files (``<root>/skills``)."""
-    return PROJECT_ROOT / "skills"
+    """Return the directory holding the bundled research skills."""
+    return RESOURCES / "skills"
+
+
+def schema_file() -> Path:
+    """Return the Oracle DDL that ``OracleCache`` applies on first connect."""
+    return RESOURCES / "schema.sql"
 
 
 def docker_compose_file() -> Path:
-    """Return the path to the project's ``docker-compose.yml``."""
-    return PROJECT_ROOT / "docker-compose.yml"
+    """Return the checkout's ``docker-compose.yml``. Absent when installed from a wheel."""
+    return PACKAGE_ROOT.parent.parent / "docker-compose.yml"

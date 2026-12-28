@@ -1,8 +1,12 @@
 """Tests for FastAPI application endpoints."""
 
+import re
+
+import oracledb
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from pythia.config import PythiaConfig
@@ -52,6 +56,7 @@ def app(mock_config):
         mock_ollama = MagicMock()
         mock_ollama.health = AsyncMock(return_value=True)
         mock_ollama.close = AsyncMock()
+        mock_ollama.warm_up = AsyncMock()
         mock_ollama.model = "qwen3.5:9b"
         mock_create_llm_client.return_value = mock_ollama
 
@@ -70,7 +75,7 @@ def app(mock_config):
 
 @pytest.fixture
 def client(app):
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://localhost") as c:
         yield c
 
 
@@ -96,7 +101,7 @@ def test_history_validation(client):
     resp = client.get("/history?limit=0")
     assert resp.status_code == 422
 
-    resp = client.get("/history?limit=101")
+    resp = client.get("/history?limit=1001")
     assert resp.status_code == 422
 
 
@@ -181,3 +186,42 @@ def test_cors_headers(client):
         },
     )
     assert "access-control-allow-origin" in resp.headers
+
+
+def test_web_page_can_load_nothing_from_elsewhere(client):
+    page = client.get("/")
+    assert page.headers["content-type"].startswith("text/html")
+    policy = page.headers["content-security-policy"]
+    assert "default-src 'none'" in policy
+    assert "http" not in policy and "unsafe" not in policy
+    # What the page refers to exists, and a browser asks again after an upgrade
+    for path in re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text):
+        asset = client.get(path)
+        assert asset.status_code == 200, path
+        assert asset.headers["cache-control"] == "no-cache"
+
+
+def test_unknown_host_names_are_refused(client):
+    assert client.get("/health", headers={"host": "attacker.example"}).status_code == 400
+
+
+def test_oracle_errors_are_a_503_with_a_reason(app, client):
+    app.state.mock_cache.get_stats = AsyncMock(
+        side_effect=oracledb.OperationalError("listener down")
+    )
+    response = client.get("/stats")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Oracle is not reachable right now."}
+
+
+def test_a_continued_run_goes_by_its_question_not_its_slug(client, app):
+    app.state.mock_cache.get_research_by_slug = AsyncMock(return_value={"query": "Is rice safe?"})
+    started = []
+
+    def start(self, label, events):
+        started.append(label)
+        raise HTTPException(418)
+
+    with patch("pythia.server.app.RunRegistry.start", start):
+        client.post("/research/continue/safe-rice", json={"background": True})
+    assert started == ["Is rice safe?"]

@@ -1,0 +1,277 @@
+# kind	cached question	new question
+same	What is retrieval augmented generation?	what does RAG mean in AI
+same	How do I undo the last git commit?	how to undo my most recent commit in git
+same	Why is the sky blue?	what makes the sky look blue
+same	How does HTTPS work?	explain how https works
+same	What is the capital of Australia?	which city is Australia's capital
+same	How do I reverse a list in Python?	python reverse a list
+same	What causes inflation?	what are the causes of inflation
+same	How much does an iPhone 16 cost?	iphone 16 price
+same	What are the side effects of ibuprofen?	ibuprofen side effects
+same	How do I install Docker on Ubuntu?	installing docker on ubuntu
+same	What is the difference between TCP and UDP?	tcp vs udp differences
+same	How do black holes form?	how are black holes formed
+same	What is a vector database?	explain vector databases
+same	How to boil an egg	how do you boil eggs
+same	What is the tallest mountain in the world?	what's the highest mountain on earth
+same	How do transformers work in machine learning?	explain the transformer architecture in ML
+same	What are the benefits of meditation?	why is meditation good for you
+same	How to center a div in CSS	css center div
+same	Who wrote Pride and Prejudice?	pride and prejudice author
+same	What is quantum entanglement?	explain quantum entanglement simply
+same	How long does it take to get to Mars?	how much time does a trip to Mars take
+same	What does a mitochondrion do?	function of mitochondria
+same	Best way to learn Spanish	what is the best way to learn spanish?
+same	How do solar panels generate electricity?	how do solar panels work
+same	What is Kubernetes used for?	why do people use Kubernetes
+same	How to make sourdough starter	sourdough starter recipe
+same	What is the speed of light?	how fast does light travel
+same	How do I free up disk space on Linux?	linux free up disk space
+same	What is zero knowledge proof?	what are zero-knowledge proofs
+same	How do vaccines work?	how does a vaccine work in the body
+same	What are the symptoms of dehydration?	signs of dehydration
+same	Is Rust faster than Go?	rust vs go performance
+same	How does SearXNG protect my privacy?	is SearXNG private
+same	What is Oracle AI Vector Search?	explain Oracle's AI Vector Search
+same	How to fix a leaking tap	how do I repair a dripping faucet
+same	When did World War II end?	what year did WW2 end
+same	How do I exit vim?	how to quit vim
+same	What is a monad?	explain monads
+same	How does photosynthesis work?	what is the process of photosynthesis
+same	What is the population of Japan?	how many people live in japan
+number	What is new in Python 3.12?	What is new in Python 3.13?
+number	How much protein for a 70 kg person?	How much protein for a 90 kg person?
+number	Who won the 2018 World Cup?	Who won the 2022 World Cup?
+number	Best phones under $300	Best phones under $900
+number	iPhone 15 battery life	iPhone 16 battery life
+number	How to use HTTP/2 server push	How to use HTTP/3 server push
+number	What happened in 1968?	What happened in 1989?
+number	Convert 5 miles to km	Convert 50 miles to km
+number	Marathon training plan for 12 weeks	Marathon training plan for 20 weeks
+number	RTX 4090 vs RTX 4080 benchmarks	RTX 5090 vs RTX 5080 benchmarks
+number	Java 17 release notes	Java 21 release notes
+number	Weather in Madrid in January	Weather in Madrid in July
+number	US inflation rate in 2021	US inflation rate in 2023
+number	What does error 403 mean?	What does error 404 mean?
+number	Sleep needed for a two year old	Sleep needed for a ten year old
+number	Boeing 737 seating capacity	Boeing 777 seating capacity
+number	Best laptops of 2024	Best laptops of 2026
+number	Is Node 18 still supported?	Is Node 22 still supported?
+number	USB 3.0 transfer speed	USB 2.0 transfer speed
+number	Windows 10 end of support date	Windows 11 end of support date
+opposite	Is ibuprofen safe during pregnancy?	Is ibuprofen not safe during pregnancy?
+opposite	Foods that raise blood pressure	Foods that lower blood pressure
+opposite	How to enable two-factor authentication	How to disable two-factor authentication
+opposite	How to gain weight fast	How to lose weight fast
+opposite	Advantages of remote work	Disadvantages of remote work
+opposite	How to install Node.js on Mac	How to uninstall Node.js on Mac
+opposite	Which countries allow dual citizenship?	Which countries do not allow dual citizenship?
+opposite	Best cities to live in Europe	Worst cities to live in Europe
+opposite	What to eat before a workout	What to eat after a workout
+opposite	Why should I use TypeScript?	Why should I not use TypeScript?
+opposite	How to encrypt a file on Linux	How to decrypt a file on Linux
+opposite	Largest countries by area	Smallest countries by area
+opposite	When does the stock market open?	When does the stock market close?
+opposite	Convert Celsius to Fahrenheit	Convert Fahrenheit to Celsius
+opposite	Import a CSV into Postgres	Export a CSV from Postgres
+opposite	Why did the euro rise against the dollar?	Why did the euro fall against the dollar?
+opposite	Can dogs eat grapes?	Why can't dogs eat grapes?
+opposite	Vitamins that are water soluble	Vitamins that are fat soluble
+opposite	Maximum safe dose of caffeine	Minimum effective dose of caffeine
+opposite	How to increase swap size in Ubuntu	How to decrease swap size in Ubuntu
+entity	How do I sort a list in Python?	How do I sort a list in Java?
+entity	What is the capital of Austria?	What is the capital of Australia?
+entity	How to deploy a container on AWS	How to deploy a container on Azure
+entity	Side effects of ibuprofen	Side effects of paracetamol
+entity	Who is the CEO of Microsoft?	Who is the CEO of Apple?
+entity	Install PostgreSQL on Ubuntu	Install MySQL on Ubuntu
+entity	Population of Sweden	Population of Norway
+entity	React useEffect cleanup	React useMemo cleanup
+entity	Is Tesla stock a good buy?	Is Nvidia stock a good buy?
+entity	Best restaurants in Lisbon	Best restaurants in Porto
+entity	Symptoms of type 1 diabetes	Symptoms of type 2 diabetes
+entity	Visa requirements for Japan	Visa requirements for China
+entity	How to renew a UK passport	How to renew a US passport
+entity	What is the boiling point of ethanol?	What is the boiling point of methanol?
+entity	How to delete a branch in git	How to delete a tag in git
+entity	History of the Roman Empire	History of the Ottoman Empire
+entity	Install Docker on Ubuntu	Install Docker on Fedora
+entity	Distance from Earth to Mars	Distance from Earth to Venus
+entity	How does Redis handle persistence?	How does Memcached handle persistence?
+entity	Llama 3 context length	Qwen 3 context length
+intent	What is a mortgage?	How do I get a mortgage?
+intent	History of Bitcoin	Bitcoin price prediction
+intent	How to make coffee	Is coffee bad for you?
+intent	What is Docker?	Is Docker free for commercial use?
+intent	How does insulin work?	How is insulin made?
+intent	Symptoms of the flu	Treatment for the flu
+intent	Who invented the telephone?	When was the telephone invented?
+intent	Causes of World War I	Consequences of World War I
+intent	How to buy a used car	How to sell a used car
+intent	What is Kubernetes?	What are alternatives to Kubernetes?
+intent	How to learn piano	How much does a piano cost?
+intent	Why is the sky blue?	Why is the sky red at sunset?
+intent	How to start a business in Spain	How to close a business in Spain
+intent	What does SSD stand for?	How long does an SSD last?
+intent	Benefits of green tea	How to brew green tea
+intent	How do volcanoes form?	How do scientists predict volcanoes?
+intent	Rust ownership explained	Rust installation guide
+intent	Is Oracle Database free?	Is Oracle Database hard to learn?
+intent	How many people speak Spanish?	Where do people speak Spanish?
+intent	What is the price of gold?	What affects the price of gold?
+same	how do i undo my last git commit but keep the changes	git undo last commit without losing changes
+same	what temperature should chicken breast be cooked to	safe internal temp for chicken breast
+same	how long does it take to boil an egg hard	hard boiled egg cooking time
+same	why is the sky blue	what makes the sky look blue
+same	symptoms of iron deficiency	signs that you are low on iron
+same	how to remove red wine stains from carpet	getting red wine out of a carpet
+same	do i need a visa to visit japan as a us citizen	japan tourist visa requirements for americans
+same	who painted the girl with a pearl earring	girl with a pearl earring artist
+same	what is the difference between tcp and udp	tcp vs udp
+same	how to center a div with css	css center div
+same	how far is the moon from earth	distance between earth and the moon
+same	best time of year to visit iceland for northern lights	when should i go to iceland to see the aurora
+same	how does compound interest work	explain compound interest
+same	what causes hiccups	why do people get hiccups
+same	how many players are on a rugby union team	rugby union number of players per side
+same	can you freeze cooked rice	is it ok to put cooked rice in the freezer
+same	python list comprehension with if else	how to use if else inside a list comprehension in python
+same	when did the berlin wall fall	what year did the berlin wall come down
+same	how to check which process is using a port on linux	linux find what is listening on a port
+same	average cost of a kitchen remodel in the us	how much do americans typically pay to remodel a kitchen
+same	what is the statute of limitations for debt in texas	how long can a creditor sue me for old debt in texas
+same	how to get rid of fruit flies in the kitchen	kill fruit flies kitchen
+same	is it safe to take ibuprofen while pregnant	ibuprofen during pregnancy safe or not
+same	how to reset airpods pro	airpods pro factory reset steps
+same	what does a high white blood cell count mean	elevated wbc count meaning
+same	tallest building in the world	which skyscraper is the highest on earth
+same	how do vaccines work	how does a vaccine give you immunity
+same	substitute for buttermilk in pancakes	what can i use instead of buttermilk when making pancakes
+same	how to exit vim	quit vim editor
+same	how do noise cancelling headphones work	how does active noise cancellation in headphones work
+number	what's new in python 3.11	what's new in python 3.12
+number	who won the fifa world cup in 2014	who won the fifa world cup in 2018
+number	how long to cook a 12 pound turkey	how long to cook a 20 pound turkey
+number	401k contribution limit for 2023	401k contribution limit for 2024
+number	what caused world war i	what caused world war ii
+number	average weight for a 5 year old boy	average weight for a 9 year old boy
+number	how many calories should a 30 year old woman eat	how many calories should a 70 year old woman eat
+number	weather in lisbon in january	weather in lisbon in july
+number	best laptops under $500	best laptops under $1500
+number	what is the square root of 144	what is the square root of 169
+number	who was the third president of the united states	who was the thirteenth president of the united states
+number	postgres 12 end of life date	postgres 16 end of life date
+number	nfl games on sunday this week	nfl games on monday this week
+number	how did henry vii die	how did henry viii die
+number	what does http status code 401 mean	what does http status code 404 mean
+number	what does the first amendment protect	what does the fourth amendment protect
+number	how much is 50 kg in pounds	how much is 80 kg in pounds
+number	baby development milestones at three months	baby development milestones at nine months
+number	convert 180 celsius to fahrenheit	convert 220 celsius to fahrenheit
+number	super bowl xlii winner	super bowl xlix winner
+number	iphone 13 battery capacity mah	iphone 15 battery capacity mah
+number	how long does it take to run 5 km for beginners	how long does it take to run 10 km for beginners
+number	what happened on september 11 2001	what happened on september 11 1973
+number	monthly payment on a 200k mortgage at 6 percent	monthly payment on a 350k mortgage at 6 percent
+number	is a resting heart rate of 60 normal	is a resting heart rate of 120 normal
+number	what is the 5th element of the periodic table	what is the 15th element of the periodic table
+number	how many people can a 6 foot table seat	how many people can an 8 foot table seat
+number	java 8 to java 17 migration guide	java 8 to java 21 migration guide
+number	type 1 diabetes treatment	type 2 diabetes treatment
+number	psi for 23 mm road bike tires	psi for 32 mm road bike tires
+opposite	did facebook acquire instagram	did instagram acquire facebook
+opposite	convert miles to kilometers formula	convert kilometers to miles formula
+opposite	foods that lower blood pressure	foods that raise blood pressure
+opposite	how to enable dark mode in windows 11	how to disable dark mode in windows 11
+opposite	which foods are safe for dogs to eat	which foods are not safe for dogs to eat
+opposite	how to gain weight fast	how to lose weight fast
+opposite	how to increase water pressure in shower	how to reduce water pressure in shower
+opposite	largest planet in the solar system	smallest planet in the solar system
+opposite	how to mount a usb drive in linux	how to unmount a usb drive in linux
+opposite	advantages of renting a house	disadvantages of renting a house
+opposite	how to encrypt a file with gpg	how to decrypt a file with gpg
+opposite	cheapest cities to live in europe	most expensive cities to live in europe
+opposite	python convert string to int	python convert int to string
+opposite	when do clocks go forward in the uk	when do clocks go back in the uk
+opposite	how to make hair grow faster	how to make hair grow slower
+opposite	train from paris to london timetable	train from london to paris timetable
+opposite	countries where gambling is legal	countries where gambling is illegal
+opposite	how to thicken a sauce	how to thin a sauce
+opposite	sort a list ascending in javascript	sort a list descending in javascript
+opposite	vitamins that are soluble in fat	vitamins that are insoluble in fat
+opposite	how to stay awake at night	how to fall asleep at night
+opposite	can a tenant sue a landlord for breaking the lease	can a landlord sue a tenant for breaking the lease
+opposite	animals that hunt during the day	animals that hunt during the night
+opposite	usd to eur exchange rate	eur to usd exchange rate
+opposite	exothermic reaction examples	endothermic reaction examples
+opposite	how to tighten a bike chain	how to loosen a bike chain
+opposite	countries that germany invaded in world war 2	countries that invaded germany in world war 2
+opposite	what to do before a job interview	what to do after a job interview
+opposite	git merge main into feature branch	git merge feature branch into main
+opposite	stocks with the best returns this year	stocks with the worst returns this year
+entity	how to reverse a string in java	how to reverse a string in javascript
+entity	what is the capital of slovakia	what is the capital of slovenia
+entity	side effects of ibuprofen	side effects of acetaminophen
+entity	population of austria	population of australia
+entity	how to install docker on ubuntu	how to install docker on fedora
+entity	boiling point of methanol	boiling point of ethanol
+entity	how long do rabbits live	how long do hares live
+entity	is sodium nitrate bad for you	is sodium nitrite bad for you
+entity	when was john adams born	when was john quincy adams born
+entity	how to create an index in mysql	how to create an index in mongodb
+entity	lifespan of an african elephant	lifespan of an asian elephant
+entity	ps5 storage expansion options	xbox series x storage expansion options
+entity	how to say thank you in norwegian	how to say thank you in swedish
+entity	who founded nike	who founded adidas
+entity	how many grand slams has venus williams won	how many grand slams has serena williams won
+entity	drinking age in canada	drinking age in germany
+entity	how to cook quinoa	how to cook couscous
+entity	react lifecycle methods explained	vue lifecycle methods explained
+entity	moons of jupiter list	moons of saturn list
+entity	vitamin b12 deficiency symptoms	vitamin d deficiency symptoms
+entity	tipping etiquette in south korea	tipping etiquette in south africa
+entity	how to write a for loop in rust	how to write a for loop in go
+entity	roth ira withdrawal rules	traditional ira withdrawal rules
+entity	how to file for divorce in california	how to file for divorce in florida
+entity	nvidia driver install on arch linux	amd driver install on arch linux
+entity	how tall is mount kilimanjaro	how tall is mount kenya
+entity	what is the offside rule in soccer	what is the offside rule in hockey
+entity	how contagious is influenza	how contagious is measles
+entity	carbon monoxide poisoning symptoms	carbon dioxide poisoning symptoms
+entity	best neighborhoods to stay in barcelona	best neighborhoods to stay in madrid
+intent	who invented the telephone	when was the telephone invented
+intent	how does a heat pump work	how much does a heat pump cost
+intent	causes of the french revolution	effects of the french revolution
+intent	what is kubernetes used for	how to install kubernetes
+intent	symptoms of lyme disease	treatment for lyme disease
+intent	where is machu picchu located	how old is machu picchu
+intent	how many calories are in an avocado	how to tell if an avocado is ripe
+intent	who owns the golden state warriors	who coaches the golden state warriors
+intent	how to apply for a patent	how long does a patent last
+intent	how is melatonin made in the body	how much melatonin should i take
+intent	what is the population of iceland	what is the currency of iceland
+intent	tesla model 3 range	tesla model 3 price
+intent	how to install redis on mac	how to stop redis on mac
+intent	who wrote the great gatsby	what is the great gatsby about
+intent	how to grow basil indoors	how to store fresh basil
+intent	is creatine safe	when should you take creatine
+intent	what is bitcoin mining	is bitcoin mining profitable
+intent	how did the roman empire start	why did the roman empire fall
+intent	how to prevent kidney stones	how to pass kidney stones quickly
+intent	what is a small claims court	how much can you sue for in small claims court
+intent	where was the 2012 summer olympics opening ceremony held	who directed the 2012 summer olympics opening ceremony
+intent	how to clean a cast iron skillet	how to season a cast iron skillet
+intent	what is the speed of light	who first measured the speed of light
+intent	how deep is the mariana trench	what lives in the mariana trench
+intent	how is the vix index calculated	how to trade the vix index
+intent	python requests library timeout default	python requests library retry on failure
+intent	raspberry pi 5 power consumption	raspberry pi 5 release date
+intent	how tall is lebron james	how much does lebron james earn
+intent	what does a paralegal do	how to become a paralegal
+intent	how are diamonds formed	how are diamonds graded
+entity	Why did the Roman Republic fall?	Why did the Roman Empire fall?
+entity	What is the capital of North Korea?	What is the capital of South Korea?
+entity	Symptoms of type A influenza	Symptoms of type B influenza
+same	How tall is Mount Everest?	What is the height of Mount Everest?
+same	How does photosynthesis work?	Explain photosynthesis
+same	Why did the Roman Republic fall?	What caused the fall of the Roman Republic?

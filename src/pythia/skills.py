@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -76,9 +77,9 @@ _DEFAULT_SKILLS: dict[str, SkillDef] = {
     "quick-answer": SkillDef(
         name="quick-answer",
         description="Single-shot search with direct answer — no iterative rounds",
-        triggers=["quick", "fast", "brief", "summary of"],
+        triggers=["quick answer", "quick summary", "briefly", "in brief", "tl;dr"],
         system_prompt="You are Pythia, an AI search engine. Provide a concise, direct answer based on web search results.",
-        user_prompt_template="Question: {query}\n\nProvide a concise answer based search results.",
+        user_prompt_template="Question: {query}\n\nProvide a concise answer based on the search results.",
         output_format="markdown",
         requires_scrape=False,
         max_rounds=1,
@@ -121,7 +122,8 @@ class SkillLoader:
         query_lower = query.lower()
         for skill in self.skills.values():
             for trigger in skill.triggers:
-                if trigger.lower() in query_lower:
+                # Whole words only, so "vs" does not fire inside "canvas".
+                if re.search(rf"(?<!\w){re.escape(trigger.strip().lower())}(?!\w)", query_lower):
                     return skill
         return None
 

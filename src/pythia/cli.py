@@ -1,137 +1,224 @@
-"""CLI entry point for Pythia."""
+"""Command line entry point for Pythia."""
 
 from __future__ import annotations
 
-import sys
+import asyncio
+import json
 import os
+import sys
 from pathlib import Path
+from typing import Annotated, Literal, NoReturn
 
 import typer
 
-app = typer.Typer(name="pythia", help="Pythia — self-hosted AI search engine")
+from pythia import __version__
+
+app = typer.Typer(
+    name="pythia",
+    help="Self-hosted answers with sources you can check, and research that remembers.",
+    no_args_is_help=True,
+)
+skill_app = typer.Typer(help="Inspect research skills.", no_args_is_help=True)
+app.add_typer(skill_app, name="skill")
+
+ConfigOption = Annotated[str, typer.Option("--config", help="Config file path")]
+ModelOption = Annotated[str, typer.Option("--model", help="Override the LLM model")]
+BackendOption = Annotated[
+    Literal["", "ollama", "oci-genai"], typer.Option("--backend", help="Override the LLM backend")
+]
+StreamOption = Annotated[
+    bool, typer.Option("--stream", help="Stream NDJSON events instead of one JSON object")
+]
+RoundsOption = Annotated[
+    int, typer.Option("--max-rounds", help="Override max research rounds (0 = use config)")
+]
 
 
-def _load_required_config(
+def _fail(message: str, code: int = 1) -> NoReturn:
+    print(json.dumps({"error": message}), file=sys.stderr)
+    raise typer.Exit(code)
+
+
+def _text_or_stdin(text: str, what: str) -> str:
+    text = text or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
+    if not text:
+        _fail(f"No {what} provided. Pass it as an argument or pipe it via stdin.")
+    return text
+
+
+def _load_config(
     config: str,
     *,
-    command_name: str,
-    auto_start: bool | None = None,
+    command: str = "",
+    backend: str = "",
+    model: str = "",
+    auto_start: bool = False,
 ):
-    """Load config for commands that require an explicit project config."""
+    """Load the project config with command line overrides. Returns ``(config, path)``."""
     from pythia.config import DEFAULT_CONFIG_NAME, load_config, resolve_config_path
 
     resolved = resolve_config_path(config)
     if resolved is not None:
-        return load_config(resolved), str(resolved)
+        cfg = load_config(resolved)
+        if backend:
+            cfg.backend = backend
+        if model:
+            cfg.use_model(model)
+        return cfg, str(resolved)
 
     if Path(config) != Path(DEFAULT_CONFIG_NAME):
-        prefix = f"Error: config file not found: {config}."
+        problem = f"Error: config file not found: {config}."
     elif "PYTHIA_CONFIG" in os.environ:
-        env_path = os.environ["PYTHIA_CONFIG"]
-        prefix = f"Error: config file not found: {env_path} (from PYTHIA_CONFIG)."
+        problem = (
+            f"Error: config file not found: {os.environ['PYTHIA_CONFIG']} (from PYTHIA_CONFIG)."
+        )
     else:
-        prefix = "Error: no Pythia config found."
+        problem = "Error: no Pythia config found."
 
     guidance = "Use --config /abs/path/to/pythia.yaml or set PYTHIA_CONFIG."
-    if command_name == "search":
-        if auto_start:
-            guidance += " Auto-start also needs access to the project Docker assets; run from the project root or use --no-auto-start once an explicit config is set."
-        else:
-            guidance += " Launch from the project root or keep using --no-auto-start with an explicit config."
-
-    print(f"{prefix} {guidance}", file=sys.stderr)
+    if command == "search":
+        guidance += (
+            " Auto-start also needs access to the project Docker assets; run from the project root"
+            " or use --no-auto-start once an explicit config is set."
+            if auto_start
+            else " Launch from the project root or keep using --no-auto-start with an explicit config."
+        )
+    print(f"{problem} {guidance}", file=sys.stderr)
     raise typer.Exit(2)
+
+
+def _version(show: bool) -> None:
+    if show:
+        print(f"pythia {__version__}")
+        raise typer.Exit
+
+
+@app.callback()
+def main_options(
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version, is_eager=True, help="Show the version")
+    ] = False,
+) -> None:
+    pass
 
 
 @app.command()
 def serve(
-    host: str = typer.Option("127.0.0.1", help="API server host"),
-    port: int = typer.Option(8900, help="API server port"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
+    host: Annotated[str, typer.Option(help="Override the host from the config")] = "",
+    port: Annotated[int, typer.Option(help="Override the port from the config")] = 0,
+    config: ConfigOption = "pythia.yaml",
+    backend: BackendOption = "",
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="Open the web interface once it is up")
+    ] = False,
 ) -> None:
-    """Start the Pythia API server."""
+    """Start the web interface and API."""
     import uvicorn
+
     from pythia.server.app import create_app
 
-    cfg, _ = _load_required_config(config, command_name="serve")
-    if backend:
-        cfg.backend = backend
-    application = create_app(cfg)
-    uvicorn.run(application, host=host, port=port)
+    cfg, _ = _load_config(config, backend=backend)
+    host = host or cfg.server.host
+    port = port or cfg.server.port
+    if host in ("0.0.0.0", "::"):
+        print(
+            "Pythia has no login, so anyone who can reach this port can use it. It answers only to "
+            f"these names: {', '.join(cfg.server.allowed_hosts)}. Set PYTHIA_SERVER_ALLOWED_HOSTS "
+            "to add yours.",
+            file=sys.stderr,
+        )
+    elif host not in cfg.server.allowed_hosts:
+        cfg.server.allowed_hosts.append(host)
+
+    url = f"http://{'localhost' if host in ('0.0.0.0', '::', '127.0.0.1') else host}:{port}"
+    print(f"\n  Pythia {__version__}   {url}\n", file=sys.stderr)
+    if open_browser:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.5, webbrowser.open, [url]).start()
+    uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning")
+
+
+@app.command()
+def doctor(config: ConfigOption = "pythia.yaml", backend: BackendOption = "") -> None:
+    """Check every service Pythia depends on, and say how to fix what is wrong."""
+    from pythia.doctor import run_checks
+
+    cfg, path = _load_config(config, backend=backend)
+    raise typer.Exit(0 if asyncio.run(run_checks(cfg, path)) else 1)
+
+
+@app.command()
+def ask(
+    text: Annotated[str, typer.Argument(help="Your question (reads stdin if omitted)")] = "",
+    quick: Annotated[
+        bool, typer.Option("--quick", help="Answer from search snippets, without reading pages")
+    ] = False,
+    fresh: Annotated[bool, typer.Option("--fresh", help="Ignore what Pythia remembers")] = False,
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    backend: BackendOption = "",
+) -> None:
+    """Answer a question in the terminal, with sources."""
+    from pythia.cli_runner import run_ask
+
+    question = _text_or_stdin(text, "question")
+    cfg, _ = _load_config(config, backend=backend, model=model)
+    raise typer.Exit(0 if asyncio.run(run_ask(cfg, question, deep=not quick, fresh=fresh)) else 1)
 
 
 @app.command("search")
 def search_tui(
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    model: str = typer.Option("", help="Override Ollama model"),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
-    no_auto_start: bool = typer.Option(False, help="Disable automatic service startup"),
-    host: str = typer.Option("", help="Override API server host"),
-    port: int = typer.Option(0, help="Override API server port"),
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    backend: BackendOption = "",
+    no_auto_start: Annotated[
+        bool, typer.Option("--no-auto-start", help="Disable automatic service startup")
+    ] = False,
+    host: Annotated[str, typer.Option(help="Override API server host")] = "",
+    port: Annotated[int, typer.Option(help="Override API server port")] = 0,
 ) -> None:
-    """Launch the Pythia TUI with automatic service startup."""
+    """Launch the full-screen terminal interface, starting services as needed."""
     from pythia.tui.app import run_tui
 
-    cfg, resolved_config = _load_required_config(
-        config,
-        command_name="search",
-        auto_start=not no_auto_start,
+    cfg, resolved = _load_config(
+        config, command="search", backend=backend, model=model, auto_start=not no_auto_start
     )
-    if backend:
-        cfg.backend = backend
-    if model:
-        cfg.ollama.model = model
-
-    auto_start = not no_auto_start
-    host_override = host if host else None
-    port_override = port if port else None
-
     run_tui(
         cfg,
-        auto_start=auto_start,
-        host=host_override,
-        port=port_override,
-        config_path=resolved_config,
+        auto_start=not no_auto_start,
+        host=host or None,
+        port=port or None,
+        config_path=resolved,
     )
 
 
 @app.command()
 def query(
-    text: str = typer.Argument("", help="Search query (reads stdin if omitted)"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    model: str = typer.Option("", help="Override Ollama model"),
-    embed: bool = typer.Option(False, "--embed", help="Include query embedding in output"),
-    no_cache: bool = typer.Option(False, "--no-cache", help="Skip cache lookup/storage"),
-    deep: bool = typer.Option(False, "--deep", help="Scrape top URLs for full content"),
-    stream: bool = typer.Option(
-        False, "--stream", help="Stream NDJSON events instead of flat JSON"
-    ),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
+    text: Annotated[str, typer.Argument(help="Search query (reads stdin if omitted)")] = "",
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    embed: Annotated[
+        bool, typer.Option("--embed", help="Include query embedding in output")
+    ] = False,
+    no_cache: Annotated[bool, typer.Option("--no-cache", help="Skip cache lookup/storage")] = False,
+    deep: Annotated[bool, typer.Option("--deep", help="Scrape top URLs for full content")] = False,
+    stream: StreamOption = False,
+    backend: BackendOption = "",
 ) -> None:
-    """Run a search query and return structured JSON."""
-    import asyncio
-    from pythia.cli_runner import run_query as _run_query
+    """Answer a question as JSON, for scripts."""
+    from pythia.cli_runner import run_query
 
-    query_text = text or sys.stdin.read().strip()
-    if not query_text:
-        print(
-            '{"error": "No query provided. Pass as argument or pipe via stdin."}', file=sys.stderr
-        )
-        raise typer.Exit(1)
-
-    cfg, _ = _load_required_config(config, command_name="query")
-    if backend:
-        cfg.backend = backend
-    model_override = model if model else None
-
+    question = _text_or_stdin(text, "query")
+    cfg, _ = _load_config(config, backend=backend)
     asyncio.run(
-        _run_query(
+        run_query(
             cfg,
-            query_text,
+            question,
             include_embedding=embed,
             use_cache=not no_cache,
-            model_override=model_override,
+            model_override=model or None,
             deep=deep,
             stream=stream,
         )
@@ -140,288 +227,173 @@ def query(
 
 @app.command()
 def research(
-    text: str = typer.Argument("", help="Research question (reads stdin if omitted)"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    model: str = typer.Option("", help="Override Ollama model"),
-    stream: bool = typer.Option(
-        False, "--stream", help="Stream NDJSON events instead of flat JSON"
-    ),
-    max_rounds: int = typer.Option(
-        0, "--max-rounds", help="Override max research rounds (0 = use config)"
-    ),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
+    text: Annotated[str, typer.Argument(help="Research question (reads stdin if omitted)")] = "",
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    stream: StreamOption = False,
+    max_rounds: RoundsOption = 0,
+    backend: BackendOption = "",
 ) -> None:
-    """Run autonomous deep research on a topic. Returns structured report with citations."""
-    import asyncio
-    from pythia.cli_runner import run_research as _run_research
+    """Research a question over several rounds and print a cited report as JSON."""
+    from pythia.cli_runner import run_research
 
-    query_text = text or sys.stdin.read().strip()
-    if not query_text:
-        print(
-            '{"error": "No query provided. Pass as argument or pipe via stdin."}', file=sys.stderr
-        )
-        raise typer.Exit(1)
-
-    cfg, _ = _load_required_config(config, command_name="research")
-    if backend:
-        cfg.backend = backend
-    model_override = model if model else None
-    rounds_override = max_rounds if max_rounds > 0 else None
-
+    question = _text_or_stdin(text, "research question")
+    cfg, _ = _load_config(config, backend=backend)
     asyncio.run(
-        _run_research(
+        run_research(
             cfg,
-            query_text,
-            model_override=model_override,
+            question,
+            model_override=model or None,
             stream=stream,
-            max_rounds=rounds_override,
+            max_rounds=max_rounds or None,
         )
     )
 
 
 @app.command("research-continue")
 def research_continue(
-    slug: str = typer.Argument(..., help="Research slug to continue"),
-    focus: str = typer.Option("", "--focus", "-f", help="Optional continuation focus"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    model: str = typer.Option("", help="Override Ollama model"),
-    stream: bool = typer.Option(
-        False, "--stream", help="Stream NDJSON events instead of flat JSON"
-    ),
-    max_rounds: int = typer.Option(
-        0, "--max-rounds", help="Override max continuation rounds (0 = use config)"
-    ),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
+    slug: Annotated[str, typer.Argument(help="Research slug to continue")],
+    focus: Annotated[str, typer.Option("--focus", "-f", help="Optional continuation focus")] = "",
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    stream: StreamOption = False,
+    max_rounds: RoundsOption = 0,
+    backend: BackendOption = "",
 ) -> None:
-    """Continue a stored research session by slug."""
-    import asyncio
-    from pythia.cli_runner import run_continue_research as _run_continue_research
+    """Look for what a stored research session missed."""
+    from pythia.cli_runner import run_continue_research
 
-    cfg, _ = _load_required_config(config, command_name="research-continue")
-    if backend:
-        cfg.backend = backend
-    model_override = model if model else None
-    rounds_override = max_rounds if max_rounds > 0 else None
-
+    cfg, _ = _load_config(config, backend=backend)
     asyncio.run(
-        _run_continue_research(
+        run_continue_research(
             cfg,
             slug,
             focus=focus or None,
-            model_override=model_override,
+            model_override=model or None,
             stream=stream,
-            max_rounds=rounds_override,
+            max_rounds=max_rounds or None,
         )
     )
 
 
 @app.command("research-refine")
 def research_refine(
-    slug: str = typer.Argument(..., help="Research slug to refine"),
-    directive: str = typer.Argument(..., help="Refinement directive"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    model: str = typer.Option("", help="Override Ollama model"),
-    stream: bool = typer.Option(
-        False, "--stream", help="Stream NDJSON events instead of flat JSON"
-    ),
-    max_rounds: int = typer.Option(
-        0, "--max-rounds", help="Override max refinement rounds (0 = use config)"
-    ),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
+    slug: Annotated[str, typer.Argument(help="Research slug to refine")],
+    directive: Annotated[str, typer.Argument(help="What to dig into")],
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    stream: StreamOption = False,
+    max_rounds: RoundsOption = 0,
+    backend: BackendOption = "",
 ) -> None:
-    """Refine a stored research session by slug with a focused directive."""
-    import asyncio
-    from pythia.cli_runner import run_refine_research as _run_refine_research
+    """Dig into one aspect of a stored research session."""
+    from pythia.cli_runner import run_refine_research
 
     if not directive.strip():
-        print('{"error": "No refinement directive provided."}', file=sys.stderr)
-        raise typer.Exit(1)
-
-    cfg, _ = _load_required_config(config, command_name="research-refine")
-    if backend:
-        cfg.backend = backend
-    model_override = model if model else None
-    rounds_override = max_rounds if max_rounds > 0 else None
-
+        _fail("No refinement directive provided.")
+    cfg, _ = _load_config(config, backend=backend)
     asyncio.run(
-        _run_refine_research(
+        run_refine_research(
             cfg,
             slug,
             directive=directive,
-            model_override=model_override,
+            model_override=model or None,
             stream=stream,
-            max_rounds=rounds_override,
+            max_rounds=max_rounds or None,
         )
     )
 
 
 @app.command()
 def embed(
-    text: str = typer.Argument("", help="Text to embed (reads stdin if omitted)"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    file: str = typer.Option("", "--file", help="JSONL file for batch embedding"),
-    store: bool = typer.Option(False, "--store", help="Store embedding in Oracle cache"),
+    text: Annotated[str, typer.Argument(help="Text to embed (reads stdin if omitted)")] = "",
+    file: Annotated[str, typer.Option("--file", help="JSONL file for batch embedding")] = "",
 ) -> None:
-    """Generate embeddings for text. Returns JSON with 384-dim vector."""
-    import asyncio
-    import json
-    from pathlib import Path
-    from pythia.cli_runner import run_embed_single, run_embed_batch
+    """Print the 384-dimension embedding of a text as JSON."""
+    from pythia.cli_runner import run_embed_batch, run_embed_single
 
-    texts: list[str] = []
-
-    if file:
-        p = Path(file)
-        if not p.exists():
-            print(f'{{"error": "File not found: {file}"}}', file=sys.stderr)
-            raise typer.Exit(1)
-        for line in p.read_text().splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-                texts.append(obj.get("text", line))
-            except json.JSONDecodeError:
-                texts.append(line)
-        results = run_embed_batch(texts)
-        for r in results:
-            print(r)
-    else:
-        embed_text = text or sys.stdin.read().strip()
-        if not embed_text:
-            print(
-                '{"error": "No text provided. Pass as argument, pipe via stdin, or use --file."}',
-                file=sys.stderr,
-            )
-            raise typer.Exit(1)
-        texts = [embed_text]
-        print(run_embed_single(embed_text))
-
-    if store:
-        cfg, _ = _load_required_config(config, command_name="embed")
-        asyncio.run(_store_embeddings(cfg, texts))
-
-
-async def _store_embeddings(cfg, texts: list[str]) -> None:
-    from pythia.server.oracle_cache import OracleCache
-
-    cache = OracleCache(
-        dsn=cfg.oracle.dsn,
-        user=cfg.oracle.user,
-        password=cfg.oracle.password,
-        similarity_threshold=cfg.oracle.cache_similarity_threshold,
-        embedding_model=cfg.oracle.embedding_model,
-    )
-    try:
-        await cache.connect()
-    except Exception as e:
-        print(f'{{"error": "Oracle connection failed: {e}"}}', file=sys.stderr)
+    if not file:
+        print(run_embed_single(_text_or_stdin(text, "text")))
         return
-    try:
-        for t in texts:
-            await cache.store(query=t, answer="", sources=[], model_used="embed-cli")
-        print(f'{{"stored": {len(texts)}}}', file=sys.stderr)
-    finally:
-        await cache.close()
 
-
-skill_app = typer.Typer(help="Manage research skills")
-app.add_typer(skill_app, name="skill")
+    path = Path(file)
+    if not path.exists():
+        _fail(f"File not found: {file}")
+    texts = []
+    for line in filter(None, map(str.strip, path.read_text().splitlines())):
+        try:
+            record = json.loads(line)
+            texts.append(record.get("text", line) if isinstance(record, dict) else line)
+        except json.JSONDecodeError:
+            texts.append(line)
+    for result in run_embed_batch(texts):
+        print(result)
 
 
 @skill_app.command("list")
-def skill_list(
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-) -> None:
+def skill_list() -> None:
+    """List research skills and the words that trigger them."""
     from pythia.paths import skills_dir
     from pythia.skills import SkillLoader
 
-    loader = SkillLoader(skills_dir())
-
-    skills = loader.list_skills()
-    for s in skills:
-        triggers = ", ".join(s.triggers[:3])
-        if len(s.triggers) > 3:
-            triggers += f" (+{len(s.triggers) - 3} more)"
-        print(f"  {s.name:20s} {s.description}")
-        print(f"  {'':20s} triggers: {triggers}")
-        print()
+    for skill in SkillLoader(skills_dir()).list_skills():
+        shown = ", ".join(t.strip() for t in skill.triggers[:3])
+        more = f" (+{len(skill.triggers) - 3} more)" if len(skill.triggers) > 3 else ""
+        print(f"  {skill.name:16s} {skill.description}\n  {'':16s} triggers: {shown}{more}\n")
 
 
 @skill_app.command("show")
-def skill_show(
-    name: str = typer.Argument(..., help="Skill name to inspect"),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-) -> None:
-    import json
+def skill_show(name: Annotated[str, typer.Argument(help="Skill name to inspect")]) -> None:
+    """Print one skill as JSON."""
+    from dataclasses import asdict
+
     from pythia.paths import skills_dir
     from pythia.skills import SkillLoader
 
-    loader = SkillLoader(skills_dir())
-
-    skill = loader.get(name)
+    skill = SkillLoader(skills_dir()).get(name)
     if not skill:
-        print(f'{{"error": "Skill not found: {name}"}}', file=sys.stderr)
-        raise typer.Exit(1)
-    print(
-        json.dumps(
-            {
-                "name": skill.name,
-                "description": skill.description,
-                "triggers": skill.triggers,
-                "max_rounds": skill.max_rounds,
-                "max_sub_queries": skill.max_sub_queries,
-                "requires_scrape": skill.requires_scrape,
-                "output_format": skill.output_format,
-            },
-            indent=2,
-        )
-    )
+        _fail(f"Skill not found: {name}")
+    print(json.dumps(asdict(skill), indent=2))
 
 
 @app.command()
 def autoresearch(
-    target: str = typer.Argument("", help="What to optimize (e.g. 'test speed', 'bundle size')"),
-    benchmark: str = typer.Option("", "--benchmark", "-b", help="Benchmark command to run"),
-    metric: str = typer.Option("", "--metric", "-m", help="Metric name to track"),
-    direction: str = typer.Option(
-        "higher", "--direction", "-d", help="Direction: higher or lower is better"
-    ),
-    max_iterations: int = typer.Option(
-        10, "--max-iterations", "-n", help="Max optimization iterations"
-    ),
-    files: list[str] | None = typer.Option(
-        None,
-        "--file",
-        "-f",
-        help="Editable file in scope. Repeat to allow multiple files.",
-    ),
-    config: str = typer.Option("pythia.yaml", help="Config file path"),
-    model: str = typer.Option("", help="Override Ollama model"),
-    stream: bool = typer.Option(False, "--stream", help="Stream NDJSON events"),
-    backend: str = typer.Option("", help="Override LLM backend (ollama or oci-genai)"),
+    target: Annotated[
+        str, typer.Argument(help="What to optimize (e.g. 'test speed', 'bundle size')")
+    ] = "",
+    benchmark: Annotated[
+        str, typer.Option("--benchmark", "-b", help="Benchmark command to run")
+    ] = "",
+    metric: Annotated[str, typer.Option("--metric", "-m", help="Metric name to track")] = "",
+    direction: Annotated[
+        Literal["higher", "lower"],
+        typer.Option("--direction", "-d", help="Whether higher or lower is better"),
+    ] = "higher",
+    max_iterations: Annotated[
+        int, typer.Option("--max-iterations", "-n", help="Max optimization iterations")
+    ] = 10,
+    files: Annotated[
+        list[str] | None,
+        typer.Option("--file", "-f", help="Editable file in scope. Repeat for more."),
+    ] = None,
+    config: ConfigOption = "pythia.yaml",
+    model: ModelOption = "",
+    stream: StreamOption = False,
+    backend: BackendOption = "",
 ) -> None:
-    import asyncio
-    from pythia.cli_runner import run_autoresearch as _run_autoresearch
+    """Let the LLM edit files in a loop, keeping only changes that improve a benchmark."""
+    from pythia.cli_runner import run_autoresearch
 
     if not target:
-        print('{"error": "No optimization target provided. Pass as argument."}', file=sys.stderr)
-        raise typer.Exit(1)
+        _fail("No optimization target provided. Pass it as an argument.")
     if not benchmark:
-        print('{"error": "No benchmark command provided. Use --benchmark."}', file=sys.stderr)
-        raise typer.Exit(1)
+        _fail("No benchmark command provided. Use --benchmark.")
     if not metric:
-        print('{"error": "No metric name provided. Use --metric."}', file=sys.stderr)
-        raise typer.Exit(1)
+        _fail("No metric name provided. Use --metric.")
 
-    cfg, _ = _load_required_config(config, command_name="autoresearch")
-    if backend:
-        cfg.backend = backend
-    model_override = model if model else None
-
+    cfg, _ = _load_config(config, backend=backend, model=model)
     asyncio.run(
-        _run_autoresearch(
+        run_autoresearch(
             cfg,
             target=target,
             benchmark_cmd=benchmark,
@@ -429,7 +401,7 @@ def autoresearch(
             metric_direction=direction,
             max_iterations=max_iterations,
             files_in_scope=files or [],
-            model_override=model_override,
+            model_override=model or None,
             stream=stream,
         )
     )
