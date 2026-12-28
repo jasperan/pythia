@@ -16,7 +16,7 @@ from pythia.server.grounding import cited_indices, verify_grounding
 from pythia.server.llm_client import LLMClient
 from pythia.server.ollama import build_search_prompt
 from pythia.server.oracle_cache import CacheEntry, CacheLookup, NearMiss, OracleCache
-from pythia.server.searxng import SearxngClient
+from pythia.server.searxng import SearchResult, SearxngClient
 from pythia.scraper import scrape_urls, select_passages
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,17 @@ _TIME_SENSITIVE_RE = re.compile(
     r"launch(?:es|ed)?|announc(?:es|ed)?|versions?|status|"
     r"as of|release notes|this week|this month|this year"
     r")\b|\b(?:19|20)\d{2}\b",
+    re.IGNORECASE,
+)
+
+# Search engines match words. Given a whole paragraph they match the story around the question.
+_LONGEST_SEARCH = 200
+
+# An opening like this is not worth remembering. Next time may turn up more.
+_FOUND_NOTHING_RE = re.compile(
+    r"\bfound nothing\b"
+    r"|\bno (?:specific |relevant |direct )?(?:information|data|details)\b"
+    r"|\b(?:do|does|did) not (?:contain|provide|mention|include|address|specify)\b",
     re.IGNORECASE,
 )
 
@@ -135,6 +146,13 @@ class SearchOrchestrator:
         prompt = f"Conversation:\n{turns}\n\nFollow-up: {query}"
         return await self._reword(_STANDALONE_SYSTEM, prompt, query, model)
 
+    async def _search_web(self, query: str, model: str) -> tuple[str, list[SearchResult]]:
+        """The results, and what was searched for: the question, or its gist when it is long."""
+        terms = query
+        if len(query) > _LONGEST_SEARCH:
+            terms = (await self.rewrite_query(query, model=model))[:_LONGEST_SEARCH]
+        return terms, await self.searxng.search(terms)
+
     async def _lookup(self, query: str) -> CacheLookup:
         try:
             return await self.cache.lookup(query)
@@ -220,7 +238,7 @@ class SearchOrchestrator:
 
         # The web search starts alongside the memory lookup and is dropped on a hit.
         yield SearchEvent(EventType.STATUS, {"message": "Searching..."})
-        search_task = asyncio.create_task(self.searxng.search(query))
+        search_task = asyncio.create_task(self._search_web(query, model))
         try:
             if reuse and (chosen := await self._stored(reuse)):
                 async for event in self._answer_from_memory(query, chosen, model, elapsed_ms):
@@ -241,7 +259,7 @@ class SearchOrchestrator:
 
             yield SearchEvent(EventType.STATUS, {"message": "Searching web..."})
             try:
-                results = await search_task
+                terms, results = await search_task
             except Exception as e:
                 reason = str(e) or type(e).__name__
                 for event in failed(f"SearXNG error: {reason}", f"The web search failed: {reason}"):
@@ -254,7 +272,10 @@ class SearchOrchestrator:
                     await search_task
 
         refusing = list(self.searxng.unresponsive)
-        yield SearchEvent(EventType.STATUS, {"message": f"Found {len(results)} results"})
+        found = {"message": f"Found {len(results)} results"}
+        if terms != query:
+            found["searched_for"] = terms
+        yield SearchEvent(EventType.STATUS, found)
         if not results:
             # Without sources there is nothing to cite, and an answer from the model's own memory
             # would look exactly like a sourced one.
@@ -284,7 +305,7 @@ class SearchOrchestrator:
                 budget_seconds=_READING_SECONDS,
             )
             scraped_content = {
-                s.url: select_passages(s.content, query, _CHARS_PER_PAGE)
+                s.url: select_passages(s.content, terms, _CHARS_PER_PAGE)
                 for s in scraped
                 if s.success
             }
@@ -317,10 +338,10 @@ class SearchOrchestrator:
         grounding = verify_grounding(answer, sources, evidence)
         yield SearchEvent(EventType.GROUNDING, grounding.to_event())
 
-        # An answer that cites nothing is mostly the model saying it found nothing. Next time may
-        # turn up more.
+        # An answer that cites nothing is mostly the model saying it found nothing.
         entry_id = ""
-        if grounding.total_claims:
+        opening = re.split(r"(?<=[.!?])\s", answer.strip(), maxsplit=1)[0]
+        if grounding.total_claims and not _FOUND_NOTHING_RE.search(opening):
             entry_id = await self._remember(
                 query=query,
                 answer=answer,

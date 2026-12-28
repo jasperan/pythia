@@ -149,3 +149,23 @@ async def test_a_stored_answer_can_be_asked_for_by_id():
     orch.cache.get_entry = AsyncMock(return_value=None)
     _, done = await _run(orch, "Delphi?", reuse=entry.id)
     assert done["cache_hit"] is False
+
+
+async def test_a_long_question_is_searched_for_by_its_gist_and_remembered_whole():
+    orch = _orchestrator(reworded="electric vs gas deck oven running cost")
+    question = "I run a small bakery by the sea and my oven is dying. " * 8 + "Electric or gas?"
+    events, _ = await _run(orch, question)
+    orch.searxng.search.assert_called_once_with("electric vs gas deck oven running cost")
+    orch.cache.lookup.assert_called_once_with(question)
+    assert orch.cache.store.call_args.kwargs["query"] == question
+    assert any(e.data.get("searched_for") == orch.ollama.generate.return_value for e in events)
+
+
+async def test_an_answer_that_opens_with_finding_nothing_is_not_remembered():
+    orch = _orchestrator(answer="I found nothing on its cost. The site is in Greece [1].")
+    await _run(orch, "What did Delphi cost?")
+    orch.cache.store.assert_not_called()
+
+    orch = _orchestrator(answer="It was an oracle [1]. I found nothing on its cost.")
+    await _run(orch, "What was Delphi?")
+    orch.cache.store.assert_called_once()
