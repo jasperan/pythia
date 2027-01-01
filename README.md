@@ -159,7 +159,7 @@ named after its section and key.
 
 [Muse-Glimmer 1.5 30B](https://huggingface.co/oracomputing/Muse-Glimmer-1.5-30B-Ora-1.9bpw-OR) is a
 text-only reasoning model that Pythia can use instead of Ollama. It needs its own server: ExLlamaV3
-through TabbyAPI, with about 8.7 GB of free GPU memory. It does not run in Ollama or llama.cpp, and
+through TabbyAPI, with about 8.7 GB of free GPU memory. Add `--served-model-name muse-glimmer --port 8020 --disable-auth true --max-seq-len 32768` to the model page's TabbyAPI start command, and keep it on `127.0.0.1`, because it has no login. It does not run in Ollama or llama.cpp, and
 has no embeddings; Pythia's own embedding model is unchanged. Ollama stays the default.
 
 Choose it with `backend: muse` in `pythia.yaml`, or `pythia serve --backend muse`:
