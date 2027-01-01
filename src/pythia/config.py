@@ -78,6 +78,21 @@ class OciGenAIConfig(_Section):
         return data
 
 
+class MuseConfig(_Section):
+    """Muse-Glimmer, a local reasoning model behind an OpenAI-compatible server."""
+
+    env_section: ClassVar[str] = "MUSE"
+
+    base_url: str = "http://127.0.0.1:8020/v1"
+    model: str = "muse-glimmer"
+    # A hard question took over two minutes; the server answers after thinking for a while.
+    timeout_read: int = 600
+    # Thinking counts against this. Below about 1,024 the model can send no answer at all.
+    max_tokens: int = 4096
+    # low suits chat; medium or more for harder work. The server's own default is xhigh.
+    reasoning_effort: Literal["low", "medium", "high", "xhigh"] = "low"
+
+
 class SearxngConfig(_Section):
     env_section: ClassVar[str] = "SEARXNG"
 
@@ -122,23 +137,32 @@ class TuiConfig(_Section):
 
 
 class PythiaConfig(BaseModel):
-    backend: Literal["ollama", "oci-genai"] = "ollama"
+    backend: Literal["ollama", "oci-genai", "muse"] = "ollama"
     server: ServerConfig = Field(default_factory=ServerConfig)
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
     oci_genai: OciGenAIConfig = Field(default_factory=OciGenAIConfig)
+    muse: MuseConfig = Field(default_factory=MuseConfig)
     searxng: SearxngConfig = Field(default_factory=SearxngConfig)
     oracle: OracleConfig = Field(default_factory=OracleConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
     tui: TuiConfig = Field(default_factory=TuiConfig)
 
     @property
+    def _active_backend(self) -> OllamaConfig | OciGenAIConfig | MuseConfig:
+        if self.backend == "ollama":
+            return self.ollama
+        if self.backend == "oci-genai":
+            return self.oci_genai
+        return self.muse
+
+    @property
     def model(self) -> str:
         """The model of whichever backend is active."""
-        return self.ollama.model if self.backend == "ollama" else self.oci_genai.model
+        return self._active_backend.model
 
     def use_model(self, name: str) -> None:
         """Switch the active backend to another model."""
-        (self.ollama if self.backend == "ollama" else self.oci_genai).model = name
+        self._active_backend.model = name
 
 
 def load_config(path: str | Path) -> PythiaConfig:

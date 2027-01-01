@@ -24,7 +24,8 @@ app.add_typer(skill_app, name="skill")
 ConfigOption = Annotated[str, typer.Option("--config", help="Config file path")]
 ModelOption = Annotated[str, typer.Option("--model", help="Override the LLM model")]
 BackendOption = Annotated[
-    Literal["", "ollama", "oci-genai"], typer.Option("--backend", help="Override the LLM backend")
+    Literal["", "ollama", "oci-genai", "muse"],
+    typer.Option("--backend", help="Override the LLM backend"),
 ]
 StreamOption = Annotated[
     bool, typer.Option("--stream", help="Stream NDJSON events instead of one JSON object")

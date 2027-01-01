@@ -34,12 +34,22 @@ async def _check_llm(cfg: PythiaConfig) -> str:
                     f"nothing answers at {cfg.ollama.base_url}",
                     "Start it with `ollama serve`, or set PYTHIA_OLLAMA_BASE_URL.",
                 )
+            if cfg.backend == "muse":
+                raise Problem(
+                    f"no Muse-Glimmer server answers at {cfg.muse.base_url}",
+                    "Start the Muse-Glimmer server (ExLlamaV3 through TabbyAPI), or set "
+                    "PYTHIA_MUSE_BASE_URL.",
+                )
             raise Problem(
                 f"the OCI proxy does not answer at {cfg.oci_genai.base_url}",
                 "Start it with `python oci-genai/proxy.py`. See oci-genai/README.md.",
             )
         models = await llm.list_models()
-        if cfg.model not in models and f"{cfg.model}:latest" not in models:
+        if (
+            cfg.backend == "ollama"
+            and cfg.model not in models
+            and f"{cfg.model}:latest" not in models
+        ):
             raise Problem(f"model {cfg.model} is not pulled", f"ollama pull {cfg.model}")
         started = time.monotonic()
         await llm.generate("Reply with one word.", "Say ready.")
