@@ -7,6 +7,15 @@ ollama:
   model: "qwen3.5:9b"
   num_ctx: 16384  # Ollama's own default is 4096 and silently drops the rest
 
+# Muse-Glimmer runs on its own OpenAI-compatible server (ExLlamaV3 through TabbyAPI).
+# Set `backend: muse` to use it instead of Ollama.
+muse:
+  base_url: "http://127.0.0.1:8020/v1"
+  model: "muse-glimmer"
+  timeout_read: 600
+  max_tokens: 4096
+  reasoning_effort: "low"
+
 searxng:
   base_url: "http://localhost:8889"
   max_results: 8

@@ -1,4 +1,4 @@
-"""LLM backend protocol and factory — picks Ollama or OCI GenAI based on config."""
+"""LLM backend protocol and factory — picks Ollama, OCI GenAI or Muse-Glimmer from config."""
 
 from __future__ import annotations
 
@@ -58,4 +58,15 @@ def create_llm_client(cfg: PythiaConfig, model_override: str | None = None) -> L
             api_key=cfg.oci_genai.api_key,
             timeout_read=cfg.oci_genai.timeout_read,
         )
-    raise ValueError(f"Unknown backend: {backend!r}. Use 'ollama' or 'oci-genai'.")
+    if backend == "muse":
+        from pythia.server.muse import MuseClient
+
+        model = model_override or cfg.muse.model
+        return MuseClient(
+            base_url=cfg.muse.base_url,
+            model=model,
+            timeout_read=cfg.muse.timeout_read,
+            max_tokens=cfg.muse.max_tokens,
+            reasoning_effort=cfg.muse.reasoning_effort,
+        )
+    raise ValueError(f"Unknown backend: {backend!r}. Use 'ollama', 'oci-genai' or 'muse'.")

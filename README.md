@@ -129,7 +129,8 @@ flowchart LR
 
 - [SearXNG](https://github.com/searxng/searxng) queries public search engines without an API key.
 - [Ollama](https://ollama.com) runs the model. OCI Generative AI works too, see
-  [`oci-genai/`](oci-genai/README.md).
+  [`oci-genai/`](oci-genai/README.md). Muse-Glimmer is another option, see
+  [Muse-Glimmer](#muse-glimmer).
 - [Oracle AI Database Free](https://www.oracle.com/database/free/) holds answers, findings and their
   vectors in one place, so a lookup is one SQL query. If it is down, Pythia still answers but does
   not remember.
@@ -153,6 +154,29 @@ named after its section and key.
 | `PYTHIA_ORACLE_CACHE_VERIFY` | `true` | `false` goes back to similarity alone. |
 | `PYTHIA_RESEARCH_MAX_ROUNDS` | `3` | More rounds, longer and deeper research. |
 | `PYTHIA_SERVER_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Host names Pythia answers to. |
+
+### Muse-Glimmer
+
+[Muse-Glimmer 1.5 30B](https://huggingface.co/oracomputing/Muse-Glimmer-1.5-30B-Ora-1.9bpw-OR) is a
+text-only reasoning model that Pythia can use instead of Ollama. It needs its own server: ExLlamaV3
+through TabbyAPI, with about 8.7 GB of free GPU memory. Add `--served-model-name muse-glimmer --port 8020 --disable-auth true --max-seq-len 32768` to the model page's TabbyAPI start command, and keep it on `127.0.0.1`, because it has no login. It does not run in Ollama or llama.cpp, and
+has no embeddings; Pythia's own embedding model is unchanged. Ollama stays the default.
+
+Choose it with `backend: muse` in `pythia.yaml`, or `pythia serve --backend muse`:
+
+```yaml
+backend: muse
+
+muse:
+  base_url: "http://127.0.0.1:8020/v1"
+  model: "muse-glimmer"
+```
+
+The URL can also be set with `PYTHIA_MUSE_BASE_URL`. The defaults are a 600 s read timeout,
+`max_tokens` 4096 and `reasoning_effort: low`; the server applies its own sampling settings. The model
+thinks before answering, and thinking counts against `max_tokens`, so a smaller budget can end with
+no answer at all; Pythia reports that as an error instead of an empty reply.
+`pythia doctor --backend muse` checks the server.
 
 ## Privacy and limits
 
